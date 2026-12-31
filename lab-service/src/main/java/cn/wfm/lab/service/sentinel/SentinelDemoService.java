@@ -10,6 +10,7 @@ import com.alibaba.csp.sentinel.slots.block.BlockException;
 
 import cn.wfm.lab.service.config.InstanceInfo;
 import cn.wfm.lab.service.discovery.ProviderClient;
+import cn.wfm.lab.service.discovery.ProviderResponses;
 
 /** 被 Sentinel 保护的资源方法；blockHandler / fallback 必须与被保护方法签名一致（末尾多一个异常参数）。 */
 @Service
@@ -42,7 +43,7 @@ public class SentinelDemoService {
 
     @SentinelResource(value = SentinelRuleService.RES_SLOW, blockHandler = "slowBlocked", fallback = "slowFallback")
     public Map<String, Object> slow(long slowMs) {
-        Map<String, Object> result = new LinkedHashMap<>(providerClient.work(slowMs, false));
+        Map<String, Object> result = new LinkedHashMap<>(ProviderResponses.unwrap(providerClient.work(slowMs, false)));
         result.put("ok", true);
         result.put("resource", SentinelRuleService.RES_SLOW);
         result.put("calledByPort", instanceInfo.port());

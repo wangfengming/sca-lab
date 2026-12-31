@@ -49,7 +49,7 @@ public class DiscoveryController {
         Set<Integer> distinctPorts = new LinkedHashSet<>();
         int fallbackCount = 0;
         for (int i = 0; i < n; i++) {
-            Map<String, Object> result = providerClient.info();
+            Map<String, Object> result = ProviderResponses.unwrap(providerClient.info());
             boolean fallback = Boolean.TRUE.equals(result.get("fallback"));
             if (fallback) {
                 fallbackCount++;
@@ -77,7 +77,7 @@ public class DiscoveryController {
     @GetMapping("/work")
     public Map<String, Object> work(@RequestParam(defaultValue = "0") long ms,
                                     @RequestParam(defaultValue = "false") boolean fail) {
-        Map<String, Object> result = new LinkedHashMap<>(providerClient.work(ms, fail));
+        Map<String, Object> result = new LinkedHashMap<>(ProviderResponses.unwrap(providerClient.work(ms, fail)));
         result.put("calledByPort", instanceInfo.port());
         return result;
     }

@@ -26,12 +26,7 @@ public class ProviderController {
 
     @GetMapping("/info")
     public Map<String, Object> info() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("instanceId", INSTANCE_ID);
-        body.put("port", port);
-        body.put("host", HOST_NAME);
-        body.put("timestamp", Instant.now().toEpochMilli());
-        return body;
+        return ok(infoData());
     }
 
     /** 模拟耗时调用，ms 由调用方指定；fail=true 时抛错，用来观察 Feign 熔断/降级。 */
@@ -48,8 +43,25 @@ public class ProviderController {
         if (fail) {
             throw new IllegalStateException("provider 模拟业务异常");
         }
-        Map<String, Object> body = info();
+        Map<String, Object> body = infoData();
         body.put("workedMs", ms);
+        return ok(body);
+    }
+
+    private Map<String, Object> infoData() {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("instanceId", INSTANCE_ID);
+        body.put("port", port);
+        body.put("host", HOST_NAME);
+        body.put("timestamp", Instant.now().toEpochMilli());
+        return body;
+    }
+
+    private Map<String, Object> ok(Map<String, Object> data) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", 0);
+        body.put("msg", "ok");
+        body.put("data", data);
         return body;
     }
 

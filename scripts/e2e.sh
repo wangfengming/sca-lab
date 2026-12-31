@@ -10,7 +10,7 @@ fail() { echo "FAIL: $1"; [ -n "${2:-}" ] && echo "  响应: ${2:0:500}"; exit 1
 pass() { PASS=$((PASS + 1)); echo "PASS [$PASS] $1"; }
 check_json() {
   local desc="$1" json="$2" expr="$3"
-  if echo "$json" | python3 -c "import sys,json; d=json.load(sys.stdin); assert ($expr), d" 2>/dev/null; then
+  if echo "$json" | python3 -c "import sys,json; r=json.load(sys.stdin); assert r.get('code')==0, r; d=r.get('data'); assert ($expr), d" 2>/dev/null; then
     pass "$desc"
   else
     fail "$desc" "$json"
@@ -21,7 +21,11 @@ echo "== 0. 健康检查 =="
 check_json "health: status UP, MySQL/Redis OK" "$(curl -fsS --max-time 5 "$B/api/health")" "d['status']=='UP' and d['components']['mysql']['ok'] and d['components']['redis']['ok']"
 UNKNOWN_STATUS=$(curl -sS --max-time 5 -o /tmp/sca_e2e_unknown.json -w '%{http_code}' "$B/api/no-such-path")
 [ "$UNKNOWN_STATUS" = "404" ] && pass "unknown path returns HTTP 404" || fail "unknown path returns HTTP 404" "status=$UNKNOWN_STATUS"
-check_json "unknown path returns NOT_FOUND body" "$(cat /tmp/sca_e2e_unknown.json)" "d['error']=='NOT_FOUND'"
+if python3 -c "import json; d=json.load(open('/tmp/sca_e2e_unknown.json')); assert d['code']==40400 and '接口不存在' in d['msg'] and d['data'] is None, d" 2>/dev/null; then
+  pass "unknown path returns NOT_FOUND body"
+else
+  fail "unknown path returns NOT_FOUND body" "$(cat /tmp/sca_e2e_unknown.json)"
+fi
 
 echo "== 1. Nacos 配置中心 + @RefreshScope 热更新 =="
 GREETING="e2e-greeting-$(date +%s)"
@@ -60,6 +64,7 @@ done
 echo "   熔断打开后 4 次调用状态码:$DEGRADE_CODES"
 echo "$DEGRADE_CODES" | grep -q '429' && pass "sentinel degrade opens circuit" || fail "sentinel degrade" "$DEGRADE_CODES"
 curl -fsS --max-time 5 -X DELETE "$B/api/sentinel/rules/degrade" >/dev/null
+check_json "sentinel slow unwraps provider payload" "$(curl -fsS --max-time 5 "$B/api/sentinel/slow?slowMs=0")" "d['ok'] is True and isinstance(d.get('port'), int) and d.get('workedMs')==0"
 
 echo "== 4. 多级缓存：穿透/击穿/雪崩/失效广播 =="
 curl -fsS --max-time 5 -X POST "$B/api/cache/stats/reset" >/dev/null

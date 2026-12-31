@@ -20,7 +20,7 @@ cd ~/Dev/tmp/sca-lab
 # 3) 启动前端开发服务器（15173，/api 代理到网关 18000）
 ./scripts/start-web.sh
 
-# 4) 端到端冒烟（26 项检查，覆盖全部实验）
+# 4) 端到端冒烟（27 项检查，覆盖全部实验）
 ./scripts/e2e.sh
 ```
 
@@ -98,7 +98,7 @@ sca-lab/
 │   ├── start-backend.sh / stop-backend.sh
 │   ├── start-web.sh
 │   ├── start-all.sh / stop-all.sh
-│   └── e2e.sh                  # 26 项端到端断言
+│   └── e2e.sh                  # 27 项端到端断言
 ├── lab-gateway/                # Spring Cloud Gateway
 ├── lab-provider/               # Nacos 下游服务
 ├── lab-service/                # 所有实验接口
@@ -227,6 +227,18 @@ Redis 主要 key：
 | lab:delay:* | ZSet/List/Hash | 延迟队列（pending/ready/processing/inflight/payload/status/dead） |
 | lab:outbox:dup-count | String | Outbox 重复投递被幂等拦住的计数 |
 | lab:mq:* | List/String | RocketMQ 发送/消费日志、fail 标记、received-count |
+
+## 统一响应体约定
+
+- 所有 JSON 接口（lab-service / lab-provider）统一返回 `{ "code": 0, "msg": "ok", "data": ... }`；前端 `api.ts` 自动解包 `data`，`code !== 0` 时抛出带 `msg` 与业务码的错误。
+- **HTTP 状态码保留语义**：成功 200、参数错误 400、路径不存在 404、方法不支持 405、Content-Type 不支持 415、Sentinel 限流/熔断 429、服务端异常 500。这样 Sentinel 与并发实验还能按 HTTP 状态码观察，业务码统一在 body 里。
+- 业务码：`0` 成功；`40000` 参数/请求体错误；`40400` 路径不存在；`40500` 方法不支持；`40600` 无法生成 Accept 要求的响应类型；`41500` 不支持的 Content-Type；`42900` 被 Sentinel 限流/熔断；`50000` 服务端异常。错误时 `data` 为 `null`（Sentinel 429 例外：`data` 保留 `blocked`/`exception`/`instancePort` 等字段供前端展示）。
+- 示例：
+  ```json
+  {"code":0,"msg":"ok","data":{"status":"UP","instancePort":18001}}
+  {"code":40400,"msg":"接口不存在: No static resource api/no-such-path.","data":null}
+  ```
+- 统一包装由 `ResponseEnvelopeAdvice`（仅 `cn.wfm.lab.service` 包）完成；`GlobalExceptionHandler` 与 Sentinel 429 直接返回 `ApiResponse`，不会被二次包装。lab-provider 经 Feign 调用时统一用 `ProviderResponses.unwrap()` 解包，fallback 降级返回保持扁平 Map。
 
 ## 常用接口
 

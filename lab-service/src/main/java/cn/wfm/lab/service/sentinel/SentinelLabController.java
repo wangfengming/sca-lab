@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import cn.wfm.lab.service.config.ApiResponse;
 import cn.wfm.lab.service.config.InstanceInfo;
 
 @RestController
@@ -30,12 +31,12 @@ public class SentinelLabController {
     }
 
     @GetMapping("/hello")
-    public ResponseEntity<Map<String, Object>> hello(@RequestParam(defaultValue = "0") long slowMs) {
+    public ResponseEntity<ApiResponse<Map<String, Object>>> hello(@RequestParam(defaultValue = "0") long slowMs) {
         return wrap(demoService.hello(slowMs));
     }
 
     @GetMapping("/slow")
-    public ResponseEntity<Map<String, Object>> slow(@RequestParam(defaultValue = "300") long slowMs) {
+    public ResponseEntity<ApiResponse<Map<String, Object>>> slow(@RequestParam(defaultValue = "300") long slowMs) {
         return wrap(demoService.slow(slowMs));
     }
 
@@ -74,8 +75,13 @@ public class SentinelLabController {
         return ruleService.clearDegradeRule();
     }
 
-    private ResponseEntity<Map<String, Object>> wrap(Map<String, Object> result) {
+    private ResponseEntity<ApiResponse<Map<String, Object>>> wrap(Map<String, Object> result) {
         boolean blocked = Boolean.TRUE.equals(result.get("blocked"));
-        return ResponseEntity.status(blocked ? HttpStatus.TOO_MANY_REQUESTS : HttpStatus.OK).body(result);
+        if (blocked) {
+            String msg = String.valueOf(result.getOrDefault("message", "被 Sentinel 拦截"));
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .body(ApiResponse.error(ApiResponse.CODE_TOO_MANY_REQUESTS, msg, result));
+        }
+        return ResponseEntity.ok(ApiResponse.ok(result));
     }
 }
