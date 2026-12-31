@@ -1,9 +1,6 @@
 package cn.wfm.lab.service.mq;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.cloud.stream.function.StreamBridge;
@@ -13,6 +10,13 @@ import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.common.OperationResult;
+import cn.wfm.lab.service.mq.MqDtos.MqMessage;
+import cn.wfm.lab.service.mq.MqDtos.MqReceivedLog;
+import cn.wfm.lab.service.mq.MqDtos.MqSendRequest;
+import cn.wfm.lab.service.mq.MqDtos.MqSendResponse;
+import cn.wfm.lab.service.mq.MqDtos.MqSentLog;
+import cn.wfm.lab.service.mq.MqDtos.MqStateResponse;
 
 /**
  * 通过 StreamBridge 往 RocketMQ 主题 lab-mq-topic 发消息；
@@ -38,19 +42,20 @@ public class RocketMqService {
         this.instanceInfo = instanceInfo;
     }
 
-    public Map<String, Object> send(Map<String, Object> request) {
-        String content = String.valueOf(request.getOrDefault("content", "")).trim();
+    public MqSendResponse send(MqSendRequest request) {
+        String content = request.content();
         if (content.isEmpty()) {
             throw new IllegalArgumentException("content 不能为空");
         }
-        boolean failOnce = Boolean.parseBoolean(String.valueOf(request.getOrDefault("failOnce", false)));
+        boolean failOnce = request.failOnce();
         String id = "mq-" + UUID.randomUUID().toString().substring(0, 8);
-        Map<String, Object> msg = new LinkedHashMap<>();
-        msg.put("id", id);
-        msg.put("content", content);
-        msg.put("failOnce", failOnce);
-        msg.put("sentAt", System.currentTimeMillis());
-        msg.put("fromPort", instanceInfo.port());
+        MqMessage msg = MqMessage.builder()
+                .id(id)
+                .content(content)
+                .failOnce(failOnce)
+                .sentAt(System.currentTimeMillis())
+                .fromPort(instanceInfo.port())
+                .build();
 
         long start = System.currentTimeMillis();
         boolean sent;
@@ -64,8 +69,14 @@ public class RocketMqService {
             throw new IllegalStateException("StreamBridge.send 返回 false（消息未发送成功）");
         }
 
-        Map<String, Object> log = new LinkedHashMap<>(msg);
-        log.put("elapsedMs", elapsedMs);
+        MqSentLog log = MqSentLog.builder()
+                .id(id)
+                .content(content)
+                .failOnce(failOnce)
+                .sentAt(msg.sentAt())
+                .fromPort(msg.fromPort())
+                .elapsedMs(elapsedMs)
+                .build();
         try {
             redis.opsForList().leftPush(SENT_LIST, objectMapper.writeValueAsString(log));
             redis.opsForList().trim(SENT_LIST, 0, 29);
@@ -73,43 +84,41 @@ public class RocketMqService {
             // 记录日志失败不影响发送结果
         }
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("id", id);
-        body.put("sent", true);
-        body.put("elapsedMs", elapsedMs);
-        body.put("destination", "lab-mq-topic");
-        body.put("failOnce", failOnce);
-        body.put("instancePort", instanceInfo.port());
-        body.put("message", "已通过 StreamBridge 发送到 RocketMQ（同步等待 broker 确认后返回）");
-        return body;
+        return MqSendResponse.builder()
+                .id(id)
+                .sent(true)
+                .elapsedMs(elapsedMs)
+                .destination("lab-mq-topic")
+                .failOnce(failOnce)
+                .instancePort(instanceInfo.port())
+                .message("已通过 StreamBridge 发送到 RocketMQ（同步等待 broker 确认后返回）")
+                .build();
     }
 
-    public Map<String, Object> state() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("instancePort", instanceInfo.port());
-        body.put("sent", readList(SENT_LIST));
-        body.put("received", readList(RECEIVED_LIST));
+    public MqStateResponse state() {
+        List<MqSentLog> sent = readList(SENT_LIST, MqSentLog.class);
+        List<MqReceivedLog> received = readList(RECEIVED_LIST, MqReceivedLog.class);
         String count = redis.opsForValue().get(RECEIVED_COUNT);
-        body.put("receivedCount", count == null ? 0 : Long.parseLong(count));
-        return body;
+        return MqStateResponse.builder()
+                .instancePort(instanceInfo.port())
+                .sent(sent)
+                .received(received)
+                .receivedCount(count == null ? 0 : Long.parseLong(count))
+                .build();
     }
 
-    public Map<String, Object> reset() {
+    public OperationResult reset() {
         redis.delete(List.of(SENT_LIST, RECEIVED_LIST, RECEIVED_COUNT));
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("reset", true);
-        return body;
+        return OperationResult.ok(instanceInfo.port());
     }
 
-    private List<Map<String, Object>> readList(String key) {
-        List<Map<String, Object>> list = new ArrayList<>();
+    private <T> List<T> readList(String key, Class<T> type) {
+        List<T> list = new java.util.ArrayList<>();
         List<String> raw = redis.opsForList().range(key, 0, 29);
         if (raw != null) {
             for (String s : raw) {
                 try {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> parsed = objectMapper.readValue(s, Map.class);
-                    list.add(parsed);
+                    list.add(objectMapper.readValue(s, type));
                 } catch (Exception ignored) {
                     // ignore
                 }

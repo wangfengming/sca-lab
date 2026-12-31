@@ -1,8 +1,6 @@
 package cn.wfm.lab.service.mq;
 
 import java.time.Duration;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.function.Consumer;
 
 import org.slf4j.Logger;
@@ -11,10 +9,11 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.mq.MqDtos.MqMessage;
+import cn.wfm.lab.service.mq.MqDtos.MqReceivedLog;
 
 /**
  * Spring Cloud Stream + RocketMQ binder 的函数式消费者。
@@ -29,27 +28,32 @@ public class RocketMqLabConfig {
     public Consumer<String> labMqIn(ObjectMapper objectMapper, StringRedisTemplate redis, InstanceInfo instanceInfo) {
         return body -> {
             try {
-                Map<String, Object> msg = objectMapper.readValue(body, new TypeReference<Map<String, Object>>() { });
-                String id = String.valueOf(msg.get("id"));
-                boolean failOnce = Boolean.TRUE.equals(msg.get("failOnce"));
-
-                Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("id", id);
-                entry.put("content", msg.get("content"));
-                entry.put("failOnce", failOnce);
-                entry.put("consumerPort", instanceInfo.port());
-                entry.put("receivedAt", System.currentTimeMillis());
+                MqMessage msg = objectMapper.readValue(body, MqMessage.class);
+                String id = msg.id();
+                boolean failOnce = msg.failOnce();
 
                 // 模拟消费失败一次：抛异常会触发 RocketMQ 的 RECONSUME_LATER（延迟重投）
                 if (failOnce && Boolean.TRUE.equals(
                         redis.opsForValue().setIfAbsent("lab:mq:fail:" + id, "1", Duration.ofMinutes(10)))) {
-                    entry.put("status", "FAILED_ONCE（等待 RocketMQ 重投）");
-                    record(redis, objectMapper, entry);
+                    record(redis, objectMapper, MqReceivedLog.builder()
+                            .id(id)
+                            .content(msg.content())
+                            .failOnce(true)
+                            .consumerPort(instanceInfo.port())
+                            .receivedAt(System.currentTimeMillis())
+                            .status("FAILED_ONCE（等待 RocketMQ 重投）")
+                            .build());
                     throw new IllegalStateException("模拟 MQ 消费失败，等待 broker 重投");
                 }
 
-                entry.put("status", "RECEIVED");
-                record(redis, objectMapper, entry);
+                record(redis, objectMapper, MqReceivedLog.builder()
+                        .id(id)
+                        .content(msg.content())
+                        .failOnce(failOnce)
+                        .consumerPort(instanceInfo.port())
+                        .receivedAt(System.currentTimeMillis())
+                        .status("RECEIVED")
+                        .build());
                 redis.opsForValue().increment("lab:mq:received-count");
             } catch (RuntimeException e) {
                 throw e;
@@ -59,7 +63,7 @@ public class RocketMqLabConfig {
         };
     }
 
-    private void record(StringRedisTemplate redis, ObjectMapper objectMapper, Map<String, Object> entry) {
+    private void record(StringRedisTemplate redis, ObjectMapper objectMapper, MqReceivedLog entry) {
         try {
             String listKey = "lab:mq:received";
             redis.opsForList().leftPush(listKey, objectMapper.writeValueAsString(entry));

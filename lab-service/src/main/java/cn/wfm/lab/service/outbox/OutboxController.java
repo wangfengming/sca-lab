@@ -1,13 +1,17 @@
 package cn.wfm.lab.service.outbox;
 
-import java.util.Map;
-
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import cn.wfm.lab.service.common.OperationResult;
+import cn.wfm.lab.service.outbox.OutboxDtos.OutboxCreateResponse;
+import cn.wfm.lab.service.outbox.OutboxDtos.OutboxOrderRequest;
+import cn.wfm.lab.service.outbox.OutboxDtos.OutboxRedeliverResponse;
+import cn.wfm.lab.service.outbox.OutboxDtos.OutboxStateResponse;
 
 @RestController
 @RequestMapping("/api/outbox")
@@ -20,22 +24,22 @@ public class OutboxController {
     }
 
     @PostMapping("/orders")
-    public Map<String, Object> createOrder(@RequestBody Map<String, Object> request) {
+    public OutboxCreateResponse createOrder(@RequestBody OutboxOrderRequest request) {
         return service.createOrder(request);
     }
 
     @GetMapping("/state")
-    public Map<String, Object> state() {
+    public OutboxStateResponse state() {
         return service.state();
     }
 
     @PostMapping("/{id}/redeliver")
-    public Map<String, Object> redeliver(@PathVariable long id) {
+    public OutboxRedeliverResponse redeliver(@PathVariable long id) {
         return service.redeliver(id);
     }
 
     @PostMapping("/reset")
-    public Map<String, Object> reset() {
+    public OperationResult reset() {
         return service.reset();
     }
 }

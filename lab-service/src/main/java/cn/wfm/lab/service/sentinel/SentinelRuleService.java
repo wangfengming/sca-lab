@@ -1,9 +1,7 @@
 package cn.wfm.lab.service.sentinel;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,6 +21,10 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import jakarta.annotation.PostConstruct;
+
+import cn.wfm.lab.service.sentinel.SentinelDtos.DegradeRuleView;
+import cn.wfm.lab.service.sentinel.SentinelDtos.FlowRuleView;
+import cn.wfm.lab.service.sentinel.SentinelDtos.RulesResponse;
 
 /**
  * Sentinel 规则通过 Nacos 配置中心下发 + 监听，保证所有 lab-service 实例拿到同一份规则。
@@ -88,7 +90,7 @@ public class SentinelRuleService {
         }
     }
 
-    public synchronized Map<String, Object> applyFlowRule(double qps) {
+    public synchronized RulesResponse applyFlowRule(double qps) {
         if (qps <= 0 || qps > 10000) {
             throw new IllegalArgumentException("qps 需在 (0, 10000] 之间");
         }
@@ -103,14 +105,14 @@ public class SentinelRuleService {
         return rules();
     }
 
-    public synchronized Map<String, Object> clearFlowRule() {
+    public synchronized RulesResponse clearFlowRule() {
         flowRules = List.of();
         FlowRuleManager.loadRules(List.of());
         publish(FLOW_DATA_ID, emptyFlowJson());
         return rules();
     }
 
-    public synchronized Map<String, Object> applyDegradeRule(double rtMs, int timeWindowSeconds, int minRequestAmount) {
+    public synchronized RulesResponse applyDegradeRule(double rtMs, int timeWindowSeconds, int minRequestAmount) {
         if (rtMs <= 0) {
             throw new IllegalArgumentException("rtMs 需大于 0");
         }
@@ -129,39 +131,38 @@ public class SentinelRuleService {
         return rules();
     }
 
-    public synchronized Map<String, Object> clearDegradeRule() {
+    public synchronized RulesResponse clearDegradeRule() {
         degradeRules = List.of();
         DegradeRuleManager.loadRules(List.of());
         publish(DEGRADE_DATA_ID, emptyDegradeJson());
         return rules();
     }
 
-    public Map<String, Object> rules() {
-        List<Map<String, Object>> flows = new ArrayList<>();
+    public RulesResponse rules() {
+        List<FlowRuleView> flows = new ArrayList<>();
         for (FlowRule rule : flowRules) {
-            Map<String, Object> one = new LinkedHashMap<>();
-            one.put("resource", rule.getResource());
-            one.put("grade", "QPS");
-            one.put("count", rule.getCount());
-            one.put("controlBehavior", rule.getControlBehavior() == 0 ? "快速失败" : rule.getControlBehavior());
-            flows.add(one);
+            flows.add(FlowRuleView.builder()
+                    .resource(rule.getResource())
+                    .grade("QPS")
+                    .count(rule.getCount())
+                    .controlBehavior(rule.getControlBehavior() == 0 ? "快速失败"
+                            : String.valueOf(rule.getControlBehavior()))
+                    .build());
         }
-        List<Map<String, Object>> degrades = new ArrayList<>();
+        List<DegradeRuleView> degrades = new ArrayList<>();
         for (DegradeRule rule : degradeRules) {
-            Map<String, Object> one = new LinkedHashMap<>();
-            one.put("resource", rule.getResource());
-            one.put("grade", rule.getGrade() == RuleConstant.DEGRADE_GRADE_RT ? "慢调用比例(平均RT)" : String.valueOf(rule.getGrade()));
-            one.put("rtMs", rule.getCount());
-            one.put("timeWindowSeconds", rule.getTimeWindow());
-            one.put("minRequestAmount", rule.getMinRequestAmount());
-            one.put("statIntervalMs", rule.getStatIntervalMs());
-            one.put("slowRatioThreshold", rule.getSlowRatioThreshold());
-            degrades.add(one);
+            degrades.add(DegradeRuleView.builder()
+                    .resource(rule.getResource())
+                    .grade(rule.getGrade() == RuleConstant.DEGRADE_GRADE_RT ? "慢调用比例(平均RT)"
+                            : String.valueOf(rule.getGrade()))
+                    .rtMs(rule.getCount())
+                    .timeWindowSeconds(rule.getTimeWindow())
+                    .minRequestAmount(rule.getMinRequestAmount())
+                    .statIntervalMs(rule.getStatIntervalMs())
+                    .slowRatioThreshold(rule.getSlowRatioThreshold())
+                    .build());
         }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("flowRules", flows);
-        body.put("degradeRules", degrades);
-        return body;
+        return RulesResponse.builder().flowRules(flows).degradeRules(degrades).build();
     }
 
     private void publish(String dataId, String json) {

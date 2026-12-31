@@ -1,17 +1,28 @@
 package cn.wfm.lab.service.dbindex;
 
+import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.PostConstruct;
+
+import cn.wfm.lab.service.dbindex.IndexDtos.IndexCaseView;
+import cn.wfm.lab.service.dbindex.IndexDtos.IndexExplainRequest;
+import cn.wfm.lab.service.dbindex.IndexDtos.IndexExplainResponse;
+import cn.wfm.lab.service.dbindex.IndexDtos.IndexExplainRow;
+import cn.wfm.lab.service.dbindex.IndexDtos.IndexParams;
+import cn.wfm.lab.service.dbindex.IndexDtos.IndexSampleRow;
 
 /**
  * MySQL 索引实验：预置 12 组 SQL，返回 EXPLAIN 结果、EXPLAIN ANALYZE 文本、实际耗时与样本行。
@@ -109,111 +120,130 @@ public class IndexLabService {
                         "SELECT * FROM lab_orders WHERE id > ? ORDER BY id LIMIT 10"));
     }
 
-    public List<Map<String, Object>> cases() {
-        Map<String, Object> defaults = defaults();
-        List<Map<String, Object>> list = new ArrayList<>();
+    public List<IndexCaseView> cases() {
+        IndexParams defaults = defaultParams();
+        List<IndexCaseView> list = new ArrayList<>();
         for (CaseDef def : caseDefs) {
-            Map<String, Object> meta = new LinkedHashMap<>();
-            meta.put("key", def.key());
-            meta.put("title", def.title());
-            meta.put("question", def.question());
-            meta.put("tip", def.tip());
-            meta.put("expected", def.expected());
-            meta.put("sqlTemplate", def.sqlTemplate());
-            meta.put("defaults", defaults);
-            list.add(meta);
+            list.add(IndexCaseView.builder()
+                    .key(def.key())
+                    .title(def.title())
+                    .question(def.question())
+                    .tip(def.tip())
+                    .expected(def.expected())
+                    .sqlTemplate(def.sqlTemplate())
+                    .defaults(defaults)
+                    .build());
         }
         return list;
     }
 
-    private Map<String, Object> defaults() {
-        Map<String, Object> defaults = new LinkedHashMap<>();
-        defaults.put("userId", 123);
-        defaults.put("status", 1);
-        defaults.put("from", "2025-01-02 00:00:00");
-        defaults.put("remark", DEFAULT_REMARK);
-        defaults.put("remarkPrefix", "goods-0123");
-        defaults.put("contains", "batch-045");
-        defaults.put("offset", DEFAULT_OFFSET);
-        return defaults;
+    private IndexParams defaultParams() {
+        return IndexParams.builder()
+                .userId(123)
+                .status(1)
+                .from("2025-01-02 00:00:00")
+                .remark(DEFAULT_REMARK)
+                .remarkPrefix("goods-0123")
+                .contains("batch-045")
+                .offset(DEFAULT_OFFSET)
+                .build();
     }
 
-    public Map<String, Object> explain(String caseKey, Map<String, Object> request) {
+    public IndexExplainResponse explain(IndexExplainRequest request) {
+        String caseKey = request.caseKey();
         if (caseKey == null || caseKey.isBlank()) {
             throw new IllegalArgumentException("caseKey 不能为空");
         }
         seedService.awaitReady();
-        Map<String, Object> req = new LinkedHashMap<>(defaults());
-        if (request != null) {
-            req.putAll(request);
-        }
+        IndexParams params = resolveParams(request);
         CaseDef def = caseDefs.stream().filter(d -> d.key().equals(caseKey)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("未知的实验用例: " + caseKey));
-        Built built = build(def, req);
+        Built built = build(def, params);
 
-        List<Map<String, Object>> plan = jdbcTemplate.queryForList("EXPLAIN " + built.sql(), built.args().toArray());
+        List<IndexExplainRow> plan = jdbcTemplate.query("EXPLAIN " + built.sql(),
+                (rs, n) -> IndexExplainRow.builder()
+                        .id(nullableLong(rs, "id"))
+                        .selectType(nullableString(rs, "select_type"))
+                        .table(nullableString(rs, "table"))
+                        .type(nullableString(rs, "type"))
+                        .possibleKeys(nullableString(rs, "possible_keys"))
+                        .key(nullableString(rs, "key"))
+                        .keyLen(nullableString(rs, "key_len"))
+                        .ref(nullableString(rs, "ref"))
+                        .rows(nullableLong(rs, "rows"))
+                        .filtered(nullableDouble(rs, "filtered"))
+                        .extra(nullableString(rs, "Extra"))
+                        .build(),
+                built.args().toArray());
 
-        String analyzeText = null;
+        String analyzeText;
         try {
-            List<Map<String, Object>> analyzeRows = jdbcTemplate.queryForList("EXPLAIN ANALYZE " + built.sql(),
+            analyzeText = jdbcTemplate.queryForObject("EXPLAIN ANALYZE " + built.sql(), String.class,
                     built.args().toArray());
-            if (!analyzeRows.isEmpty()) {
-                analyzeText = String.valueOf(analyzeRows.get(0).values().iterator().next());
-            }
         } catch (Exception e) {
             analyzeText = "EXPLAIN ANALYZE 不可用: " + e.getMessage();
         }
 
         // 多次执行取最小值，降低宿主机抖动对耗时对比的干扰
-        List<Map<String, Object>> rows = null;
+        List<IndexSampleRow> rows = null;
         long elapsedMs = Long.MAX_VALUE;
         for (int i = 0; i < 3; i++) {
             long startNanos = System.nanoTime();
-            rows = jdbcTemplate.queryForList(built.sql(), built.args().toArray());
+            rows = jdbcTemplate.query(built.sql(), (rs, n) -> mapSample(rs), built.args().toArray());
             elapsedMs = Math.min(elapsedMs, (System.nanoTime() - startNanos) / 1_000_000);
         }
-        List<Map<String, Object>> sample = rows.size() > 10 ? rows.subList(0, 10) : rows;
+        if (rows == null) {
+            throw new IllegalStateException("索引实验查询未返回结果");
+        }
+        List<IndexSampleRow> sample = rows.size() > 10 ? rows.subList(0, 10) : rows;
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("caseKey", def.key());
-        body.put("title", def.title());
-        body.put("question", def.question());
-        body.put("tip", def.tip());
-        body.put("expected", def.expected());
-        body.put("sql", built.sql());
-        body.put("args", built.args());
-        body.put("explain", plan);
-        body.put("explainAnalyze", analyzeText);
-        body.put("elapsedMs", elapsedMs);
-        body.put("rowCount", rows.size());
-        body.put("sample", sample);
-        body.put("defaults", req);
-        body.put("totalRows", IndexSeedService.TOTAL_ROWS);
-        return body;
+        return IndexExplainResponse.builder()
+                .caseKey(def.key())
+                .title(def.title())
+                .question(def.question())
+                .tip(def.tip())
+                .expected(def.expected())
+                .sql(built.sql())
+                .args(built.args())
+                .explain(plan)
+                .explainAnalyze(analyzeText)
+                .elapsedMs(elapsedMs)
+                .rowCount(rows.size())
+                .sample(sample)
+                .defaults(params)
+                .totalRows(IndexSeedService.TOTAL_ROWS)
+                .build();
     }
 
-    private Built build(CaseDef def, Map<String, Object> req) {
-        String caseKey = def.key();
-        int userId = intVal(req, "userId", 123);
-        int status = intVal(req, "status", 1);
-        Timestamp from = parseTimestamp(strVal(req, "from", "2025-01-02 00:00:00"));
-        String remark = strVal(req, "remark", DEFAULT_REMARK);
-        String remarkPrefix = strVal(req, "remarkPrefix", "goods-0123");
-        String contains = strVal(req, "contains", "batch-045");
-        int offset = intVal(req, "offset", DEFAULT_OFFSET);
+    private IndexParams resolveParams(IndexExplainRequest request) {
+        int offset = request.offset() != null ? request.offset() : DEFAULT_OFFSET;
         if (offset < 0) {
             throw new IllegalArgumentException("offset 不能为负数");
         }
+        return IndexParams.builder()
+                .userId(request.userId() != null ? request.userId() : 123)
+                .status(request.status() != null ? request.status() : 1)
+                .from(nonBlankOrDefault(request.from(), "2025-01-02 00:00:00"))
+                .remark(nonBlankOrDefault(request.remark(), DEFAULT_REMARK))
+                .remarkPrefix(nonBlankOrDefault(request.remarkPrefix(), "goods-0123"))
+                .contains(nonBlankOrDefault(request.contains(), "batch-045"))
+                .offset(offset)
+                .build();
+    }
+
+    private Built build(CaseDef def, IndexParams params) {
+        String caseKey = def.key();
+        Timestamp from = parseTimestamp(params.from());
         List<Object> args = switch (caseKey) {
-            case "full_composite" -> List.of(userId, status, from);
-            case "skip_leftmost" -> List.of(status, from);
-            case "leftmost_prefix" -> List.of(userId, from);
-            case "covering", "select_star" -> List.of(userId, status);
-            case "prefix_eq" -> List.of(remark);
-            case "prefix_right_like" -> List.of(remarkPrefix + "%");
-            case "prefix_contains" -> List.of("%" + contains + "%");
-            case "order_index", "order_filesort" -> List.of(userId);
-            case "deep_offset", "deep_keyset" -> List.of(offset);
+            case "full_composite" -> List.of(params.userId(), params.status(), from);
+            case "skip_leftmost" -> List.of(params.status(), from);
+            case "leftmost_prefix" -> List.of(params.userId(), from);
+            case "covering", "select_star" -> List.of(params.userId(), params.status());
+            case "prefix_eq" -> List.of(params.remark());
+            case "prefix_right_like" -> List.of(params.remarkPrefix() + "%");
+            case "prefix_contains" -> List.of("%" + params.contains() + "%");
+            case "order_index", "order_filesort" -> List.of(params.userId());
+            case "deep_offset", "deep_keyset" -> List.of(params.offset());
             default -> throw new IllegalArgumentException("未知的实验用例: " + caseKey);
         };
         return new Built(def, def.sqlTemplate(), args);
@@ -227,27 +257,58 @@ public class IndexLabService {
         }
     }
 
-    private static String strVal(Map<String, Object> req, String key, String defaultValue) {
-        Object v = req.get(key);
-        if (v == null) {
-            return defaultValue;
+    private static IndexSampleRow mapSample(ResultSet rs) throws SQLException {
+        Set<String> columns = new HashSet<>();
+        ResultSetMetaData meta = rs.getMetaData();
+        for (int i = 1; i <= meta.getColumnCount(); i++) {
+            columns.add(meta.getColumnLabel(i).toLowerCase());
         }
-        String s = String.valueOf(v).trim();
-        return s.isEmpty() ? defaultValue : s;
+        Long id = columns.contains("id") ? nullableLong(rs, "id") : null;
+        Long userId = columns.contains("user_id") ? nullableLong(rs, "user_id") : null;
+        Integer status = columns.contains("status") ? nullableInt(rs, "status") : null;
+        LocalDateTime createdAt = columns.contains("created_at") ? toDateTime(rs.getObject("created_at")) : null;
+        BigDecimal amount = columns.contains("amount") ? rs.getBigDecimal("amount") : null;
+        String remark = columns.contains("remark") ? rs.getString("remark") : null;
+        return IndexSampleRow.builder()
+                .id(id)
+                .userId(userId)
+                .status(status)
+                .createdAt(createdAt)
+                .amount(amount)
+                .remark(remark)
+                .build();
     }
 
-    private static int intVal(Map<String, Object> req, String key, int defaultValue) {
-        Object v = req.get(key);
-        if (v == null || String.valueOf(v).isBlank()) {
-            return defaultValue;
+    private static String nullableString(ResultSet rs, String column) throws SQLException {
+        return rs.getString(column);
+    }
+
+    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
+        Object value = rs.getObject(column);
+        return value instanceof Number n ? n.longValue() : null;
+    }
+
+    private static Integer nullableInt(ResultSet rs, String column) throws SQLException {
+        Object value = rs.getObject(column);
+        return value instanceof Number n ? n.intValue() : null;
+    }
+
+    private static Double nullableDouble(ResultSet rs, String column) throws SQLException {
+        Object value = rs.getObject(column);
+        return value instanceof Number n ? n.doubleValue() : null;
+    }
+
+    private static LocalDateTime toDateTime(Object value) {
+        if (value instanceof Timestamp ts) {
+            return ts.toLocalDateTime();
         }
-        if (v instanceof Number n) {
-            return n.intValue();
+        if (value instanceof LocalDateTime ldt) {
+            return ldt;
         }
-        try {
-            return Integer.parseInt(String.valueOf(v).trim());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(key + " 需为整数");
-        }
+        return null;
+    }
+
+    private static String nonBlankOrDefault(String value, String defaultValue) {
+        return value == null || value.isBlank() ? defaultValue : value.trim();
     }
 }

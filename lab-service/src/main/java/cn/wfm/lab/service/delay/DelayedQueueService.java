@@ -19,6 +19,14 @@ import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.common.OperationResult;
+import cn.wfm.lab.service.delay.DelayDtos.DelayCounts;
+import cn.wfm.lab.service.delay.DelayDtos.DelayEnqueueResponse;
+import cn.wfm.lab.service.delay.DelayDtos.DelayJobRequest;
+import cn.wfm.lab.service.delay.DelayDtos.DelayJobView;
+import cn.wfm.lab.service.delay.DelayDtos.DelayStateResponse;
+import cn.wfm.lab.service.delay.DelayDtos.InflightJobView;
+import cn.wfm.lab.service.delay.DelayDtos.PendingJobView;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 
@@ -97,13 +105,13 @@ public class DelayedQueueService {
         }
     }
 
-    public Map<String, Object> enqueue(Map<String, Object> request) {
-        String payload = String.valueOf(request.getOrDefault("payload", "hello"));
-        long delayMs = longVal(request, "delayMs", 1000);
+    public DelayEnqueueResponse enqueue(DelayJobRequest request) {
+        String payload = request.payload();
+        long delayMs = request.delayMs();
         if (delayMs < 0 || delayMs > 600_000) {
             throw new IllegalArgumentException("delayMs 需在 0 ~ 600000 之间");
         }
-        boolean fail = Boolean.parseBoolean(String.valueOf(request.getOrDefault("fail", false)));
+        boolean fail = request.fail();
         long now = System.currentTimeMillis();
         String jobId = "job-" + UUID.randomUUID().toString().substring(0, 8);
         long dueAt = now + delayMs;
@@ -131,13 +139,13 @@ public class DelayedQueueService {
         redis.opsForHash().put(STATUS, jobId, writeJson(status));
         redis.opsForZSet().add(PENDING, jobId, dueAt);
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("jobId", jobId);
-        body.put("dueAt", dueAt);
-        body.put("delayMs", delayMs);
-        body.put("fail", fail);
-        body.put("instancePort", instanceInfo.port());
-        return body;
+        return DelayEnqueueResponse.builder()
+                .jobId(jobId)
+                .dueAt(dueAt)
+                .delayMs(delayMs)
+                .fail(fail)
+                .instancePort(instanceInfo.port())
+                .build();
     }
 
     /** 定时搬运：到期 pending → ready；处理超时/失败待重试的 inflight → 搬回 pending。 */
@@ -240,71 +248,113 @@ public class DelayedQueueService {
         writeStatus(jobId, status);
     }
 
-    public Map<String, Object> state() {
+    public DelayStateResponse state() {
         long now = System.currentTimeMillis();
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("instancePort", instanceInfo.port());
 
-        List<Map<String, Object>> pending = new ArrayList<>();
+        List<PendingJobView> pending = new ArrayList<>();
         var pendingRange = redis.opsForZSet().rangeWithScores(PENDING, 0, 49);
         if (pendingRange != null) {
             pendingRange.forEach(t -> {
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("jobId", t.getValue());
                 long dueAt = t.getScore() == null ? 0 : t.getScore().longValue();
-                item.put("dueAt", dueAt);
-                item.put("waitMs", Math.max(0, dueAt - now));
-                pending.add(item);
+                pending.add(PendingJobView.builder()
+                        .jobId(t.getValue())
+                        .dueAt(dueAt)
+                        .waitMs(Math.max(0, dueAt - now))
+                        .build());
             });
         }
-        body.put("pending", pending);
-        body.put("ready", nullSafe(redis.opsForList().range(READY, 0, 49)));
-        body.put("processing", nullSafe(redis.opsForList().range(PROCESSING, 0, 49)));
-        body.put("dead", nullSafe(redis.opsForList().range(DEAD, 0, 49)));
+        List<String> ready = nullSafe(redis.opsForList().range(READY, 0, 49));
+        List<String> processing = nullSafe(redis.opsForList().range(PROCESSING, 0, 49));
+        List<String> dead = nullSafe(redis.opsForList().range(DEAD, 0, 49));
 
-        List<Map<String, Object>> inflight = new ArrayList<>();
+        List<InflightJobView> inflight = new ArrayList<>();
         var inflightRange = redis.opsForZSet().rangeWithScores(INFLIGHT, 0, 49);
         if (inflightRange != null) {
             inflightRange.forEach(t -> {
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("jobId", t.getValue());
                 long at = t.getScore() == null ? 0 : t.getScore().longValue();
-                item.put("at", at);
-                item.put("inMs", at - now);
-                inflight.add(item);
+                inflight.add(InflightJobView.builder().jobId(t.getValue()).at(at).inMs(at - now).build());
             });
         }
-        body.put("inflight", inflight);
 
-        List<Map<String, Object>> jobs = new ArrayList<>();
+        List<Map<String, Object>> statusMaps = new ArrayList<>();
         Map<Object, Object> statusEntries = redis.opsForHash().entries(STATUS);
         for (Object value : statusEntries.values()) {
             Map<String, Object> parsed = readMap(String.valueOf(value));
             if (parsed != null) {
-                jobs.add(parsed);
+                statusMaps.add(parsed);
             }
         }
-        jobs.sort(Comparator.comparingLong(m -> -((Number) m.getOrDefault("createdAt", 0L)).longValue()));
-        if (jobs.size() > 60) {
-            jobs = new ArrayList<>(jobs.subList(0, 60));
+        statusMaps.sort(Comparator.comparingLong(m -> -((Number) m.getOrDefault("createdAt", 0L)).longValue()));
+        if (statusMaps.size() > 60) {
+            statusMaps = new ArrayList<>(statusMaps.subList(0, 60));
         }
-        body.put("jobs", jobs);
+        List<DelayJobView> jobs = new ArrayList<>();
+        for (Map<String, Object> statusMap : statusMaps) {
+            jobs.add(toJobView(statusMap));
+        }
 
-        Map<String, Object> counts = new LinkedHashMap<>();
-        counts.put("pending", nullSafeLong(redis.opsForZSet().zCard(PENDING)));
-        counts.put("ready", nullSafeLong(redis.opsForList().size(READY)));
-        counts.put("processing", nullSafeLong(redis.opsForList().size(PROCESSING)));
-        counts.put("dead", nullSafeLong(redis.opsForList().size(DEAD)));
-        body.put("counts", counts);
-        return body;
+        DelayCounts counts = DelayCounts.builder()
+                .pending(nullSafeLong(redis.opsForZSet().zCard(PENDING)))
+                .ready(nullSafeLong(redis.opsForList().size(READY)))
+                .processing(nullSafeLong(redis.opsForList().size(PROCESSING)))
+                .dead(nullSafeLong(redis.opsForList().size(DEAD)))
+                .build();
+        return DelayStateResponse.builder()
+                .instancePort(instanceInfo.port())
+                .pending(pending)
+                .ready(ready)
+                .processing(processing)
+                .dead(dead)
+                .inflight(inflight)
+                .jobs(jobs)
+                .counts(counts)
+                .build();
     }
 
-    public Map<String, Object> reset() {
+    public OperationResult reset() {
         redis.delete(List.of(PENDING, READY, PROCESSING, INFLIGHT, PAYLOAD, STATUS, DEAD));
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("reset", true);
-        body.put("instancePort", instanceInfo.port());
-        return body;
+        return OperationResult.ok(instanceInfo.port());
+    }
+
+    private DelayJobView toJobView(Map<String, Object> m) {
+        return DelayJobView.builder()
+                .jobId(str(m, "jobId"))
+                .payload(str(m, "payload"))
+                .fail(bool(m, "fail"))
+                .delayMs(lng(m, "delayMs"))
+                .state(str(m, "state"))
+                .retries(integer(m, "retries"))
+                .createdAt(lng(m, "createdAt"))
+                .dueAt(lng(m, "dueAt"))
+                .updatedAt(lng(m, "updatedAt"))
+                .instancePort(integer(m, "instancePort"))
+                .workerPort(integer(m, "workerPort"))
+                .result(str(m, "result"))
+                .reason(str(m, "reason"))
+                .lastError(str(m, "lastError"))
+                .note(str(m, "note"))
+                .finishedAt(lng(m, "finishedAt"))
+                .build();
+    }
+
+    private static String str(Map<String, Object> m, String key) {
+        Object v = m.get(key);
+        return v == null ? null : String.valueOf(v);
+    }
+
+    private static Boolean bool(Map<String, Object> m, String key) {
+        Object v = m.get(key);
+        return v instanceof Boolean b ? b : null;
+    }
+
+    private static Long lng(Map<String, Object> m, String key) {
+        Object v = m.get(key);
+        return v instanceof Number n ? n.longValue() : null;
+    }
+
+    private static Integer integer(Map<String, Object> m, String key) {
+        Object v = m.get(key);
+        return v instanceof Number n ? n.intValue() : null;
     }
 
     private Map<String, Object> readStatus(String jobId) {
@@ -350,18 +400,4 @@ public class DelayedQueueService {
         return value == null ? 0 : value;
     }
 
-    private static long longVal(Map<String, Object> request, String key, long defaultValue) {
-        Object v = request.get(key);
-        if (v == null) {
-            return defaultValue;
-        }
-        if (v instanceof Number n) {
-            return n.longValue();
-        }
-        try {
-            return Long.parseLong(String.valueOf(v));
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(key + " 需为数字");
-        }
-    }
 }

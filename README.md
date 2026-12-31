@@ -6,7 +6,7 @@
 
 ## 快速开始
 
-环境要求：JDK 17、Maven 3.9+、Node 20 + pnpm、Docker（macOS 已验证）。
+环境要求：JDK 17、Maven 3.9+、Node 20 + pnpm、Docker（macOS 已验证）；在 IDE 中打开项目需安装 Lombok 插件并开启 annotation processing（Maven 命令行构建无需额外配置）。
 
 ```bash
 cd ~/Dev/tmp/sca-lab
@@ -20,7 +20,7 @@ cd ~/Dev/tmp/sca-lab
 # 3) 启动前端开发服务器（15173，/api 代理到网关 18000）
 ./scripts/start-web.sh
 
-# 4) 端到端冒烟（27 项检查，覆盖全部实验）
+# 4) 端到端冒烟（28 项检查，覆盖全部实验）
 ./scripts/e2e.sh
 ```
 
@@ -65,6 +65,7 @@ flowchart LR
 | Spring Boot | 3.5.15 |
 | Spring Cloud | 2025.0.3 |
 | Spring Cloud Alibaba | 2025.0.0.0 |
+| Lombok | 1.18.38（Spring Boot BOM 管理，`@Builder` 生成 builder） |
 | Nacos Server / Client | 3.0.2 / 3.0.3 |
 | Sentinel | 1.8.9 |
 | RocketMQ | 5.3.1（apache/rocketmq 镜像） |
@@ -98,7 +99,7 @@ sca-lab/
 │   ├── start-backend.sh / stop-backend.sh
 │   ├── start-web.sh
 │   ├── start-all.sh / stop-all.sh
-│   └── e2e.sh                  # 27 项端到端断言
+│   └── e2e.sh                  # 28 项端到端断言
 ├── lab-gateway/                # Spring Cloud Gateway
 ├── lab-provider/               # Nacos 下游服务
 ├── lab-service/                # 所有实验接口
@@ -238,7 +239,24 @@ Redis 主要 key：
   {"code":0,"msg":"ok","data":{"status":"UP","instancePort":18001}}
   {"code":40400,"msg":"接口不存在: No static resource api/no-such-path.","data":null}
   ```
-- 统一包装由 `ResponseEnvelopeAdvice`（仅 `cn.wfm.lab.service` 包）完成；`GlobalExceptionHandler` 与 Sentinel 429 直接返回 `ApiResponse`，不会被二次包装。lab-provider 经 Feign 调用时统一用 `ProviderResponses.unwrap()` 解包，fallback 降级返回保持扁平 Map。
+- 统一包装由 `ResponseEnvelopeAdvice`（仅 `cn.wfm.lab.service` 包）完成；`GlobalExceptionHandler` 与 Sentinel 429 直接返回 `ApiResponse`，不会被二次包装。lab-provider 的成功响应通过 Feign 直接反序列化为 `ApiResponse<ProviderInfo>` / `ApiResponse<ProviderWork>`，降级时 `ProviderClientFallbackFactory` 返回 `code=50300` 的错误响应。
+
+## 请求/响应模型（DTO / VO）
+
+项目不再直接用 `Map<String, Object>` 当接口入参/出参，按职责统一成 record 类型，集中在各域的 `XxxDtos`：
+
+| 类型 | 命名 | 用途 | 例子 |
+|---|---|---|---|
+| 请求 DTO | `XxxRequest` | Controller `@RequestBody` 入参，带默认值与字段校验 | `ConfigPublishRequest`、`OutboxOrderRequest`、`LockDemoRequest`、`IndexExplainRequest` |
+| 跨服务 DTO | `ProviderInfo` / `ProviderWork` / `OutboxEvent` / `MqMessage` | lab-provider 与 lab-service 的 Feign 契约、MQ 消息体 | `lab-provider/.../ProviderInfo.java`、`lab-service/.../discovery/DiscoveryDtos.java` |
+| 响应 VO | `XxxResponse` / `XxxView` | 返回给前端页面展示的 `data` 结构 | `HealthResponse`、`CacheItemResponse`、`DelayStateResponse`、`OutboxStateResponse`、`IndexExplainResponse` |
+| 通用出参 | `ApiResponse<T>`、`OperationResult` | 统一外壳与重置类操作 | `config/ApiResponse.java`、`common/OperationResult.java` |
+
+- `ProviderClient` 返回 `ApiResponse<ProviderInfo>` / `ApiResponse<ProviderWork>`，降级时 `ProviderClientFallbackFactory` 返回 `code=50300` 的错误响应，由调用方按 `code` 判断降级，不再用 `Map` 靠字段猜测。
+- JSON 字段名与之前保持一致：需要 snake_case 的记录用 `@JsonProperty` 显式标注（如 `OrderView.biz_id`、`IndexExplainRow.select_type`）；默认 JSON 序列化会省略 `null` 字段的地方用 `@JsonInclude(NON_NULL)` 保持原形状。
+- 仍然保留 `Map` 的只有两类：真正的动态字典（如 `HotKeyResponse.sourceCounts`、`HealthResponse.components`）和 Redis 内部状态存储（延迟队列的 status Hash 内部读写，出口已转成 `DelayJobView`）。
+- 实体表查询不再返回 `JdbcTemplate.queryForList` 的裸 Map，统一用 RowMapper 映射到出参 record（`OrderView`、`OutboxView` 等）；动态列选择（索引实验样本行）也在 RowMapper 里按结果集列名映射到 `IndexSampleRow`。
+- **对象构造统一走 Builder**：所有对外 DTO / VO 与缓存值 record（provider DTO、各域 `XxxDtos`、`Item`、`CachedItem`、`LogicalValue`、`ApiResponse`、`OperationResult`）都加 `@Builder`（Lombok 1.18.38 支持 record 的 `@Builder`，不需要转普通类），业务代码里一律用 `Xxx.builder().field(value)...build()` 构造，避免 `new Xxx(a, b, null, c)` 这种位置参数；请求 DTO 由 Jackson 直接反序列化到 record 规范构造器（compact constructor 负责默认值）。`ApiResponse.ok/error`、`OperationResult.ok`、`CachedItem.of/empty` 保留有名字的静态工厂（内部同样用 builder 构造）；仅 Service 内部 private record（如 `OutboxService.CreateTxResult`）保留简单构造。
 
 ## 常用接口
 

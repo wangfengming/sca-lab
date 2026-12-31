@@ -1,7 +1,5 @@
 package cn.wfm.lab.service.config;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -24,10 +22,4 @@ public class InstanceInfo {
         return instanceId;
     }
 
-    public Map<String, Object> view() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("instancePort", port);
-        body.put("instanceId", instanceId);
-        return body;
-    }
 }

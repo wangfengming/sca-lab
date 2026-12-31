@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.health.HealthDtos.ComponentCheck;
+import cn.wfm.lab.service.health.HealthDtos.HealthResponse;
 
 @RestController
 @RequestMapping("/api")
@@ -27,30 +29,28 @@ public class HealthController {
     }
 
     @GetMapping("/health")
-    public Map<String, Object> health() {
-        Map<String, Object> components = new LinkedHashMap<>();
+    public HealthResponse health() {
+        Map<String, ComponentCheck> components = new LinkedHashMap<>();
         components.put("mysql", check(() -> jdbcTemplate.queryForObject("SELECT 1", Integer.class)));
         components.put("redis", check(() -> redis.opsForValue().setIfAbsent("lab:health:ping", "1") != null));
-
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("status", "UP");
-        body.put("service", "lab-service");
-        body.put("timestamp", Instant.now().toEpochMilli());
-        body.putAll(instanceInfo.view());
-        body.put("components", components);
-        return body;
+        return HealthResponse.builder()
+                .status("UP")
+                .service("lab-service")
+                .timestamp(Instant.now().toEpochMilli())
+                .instancePort(instanceInfo.port())
+                .instanceId(instanceInfo.instanceId())
+                .components(components)
+                .build();
     }
 
-    private Map<String, Object> check(Check check) {
-        Map<String, Object> result = new LinkedHashMap<>();
+    private ComponentCheck check(Check check) {
         try {
             check.run();
-            result.put("ok", true);
+            return ComponentCheck.builder().ok(true).build();
         } catch (Exception e) {
-            result.put("ok", false);
-            result.put("error", e.getClass().getSimpleName() + ": " + e.getMessage());
+            return ComponentCheck.builder().ok(false)
+                    .error(e.getClass().getSimpleName() + ": " + e.getMessage()).build();
         }
-        return result;
     }
 
     @FunctionalInterface

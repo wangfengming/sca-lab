@@ -31,8 +31,9 @@ public class GlobalExceptionHandler {
     /** 请求体不是合法 JSON：客户端错误，不应该按 500 处理 */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiResponse<Object>> unreadableBody(HttpMessageNotReadableException e) {
+        log.warn("请求体解析失败: {}", e.getMostSpecificCause().getMessage());
         return body(HttpStatus.BAD_REQUEST, ApiResponse.CODE_BAD_REQUEST,
-                "请求体不是合法 JSON: " + e.getMostSpecificCause().getMessage());
+                "请求体格式不正确（JSON 语法或字段类型有误）");
     }
 
     /** 路径不存在：Spring 6.1+ 对无 handler 的请求抛 NoResourceFoundException，不应落入兜底 500 */

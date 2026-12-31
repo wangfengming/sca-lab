@@ -1,7 +1,6 @@
 package cn.wfm.lab.service.discovery;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +14,14 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.config.ApiResponse;
+import cn.wfm.lab.service.discovery.DiscoveryDtos.FeignCall;
+import cn.wfm.lab.service.discovery.DiscoveryDtos.FeignResponse;
+import cn.wfm.lab.service.discovery.DiscoveryDtos.InstancesResponse;
+import cn.wfm.lab.service.discovery.DiscoveryDtos.ProviderInfo;
+import cn.wfm.lab.service.discovery.DiscoveryDtos.ProviderWork;
+import cn.wfm.lab.service.discovery.DiscoveryDtos.ServiceInstanceView;
+import cn.wfm.lab.service.discovery.DiscoveryDtos.WorkResponse;
 
 @RestController
 @RequestMapping("/api/discovery")
@@ -31,69 +38,81 @@ public class DiscoveryController {
     }
 
     @GetMapping("/instances")
-    public Map<String, Object> instances() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("instancePort", instanceInfo.port());
-        body.put("instanceId", instanceInfo.instanceId());
-        body.put("services", discoveryClient.getServices());
-        body.put("lab-service", toViews(discoveryClient.getInstances("lab-service")));
-        body.put("lab-provider", toViews(discoveryClient.getInstances("lab-provider")));
-        return body;
+    public InstancesResponse instances() {
+        return InstancesResponse.builder()
+                .instancePort(instanceInfo.port())
+                .instanceId(instanceInfo.instanceId())
+                .services(discoveryClient.getServices())
+                .labService(toViews(discoveryClient.getInstances("lab-service")))
+                .labProvider(toViews(discoveryClient.getInstances("lab-provider")))
+                .build();
     }
 
-    @SuppressWarnings("unchecked")
     @GetMapping("/feign")
-    public Map<String, Object> feign(@RequestParam(defaultValue = "6") int times) {
+    public FeignResponse feign(@RequestParam(defaultValue = "6") int times) {
         int n = Math.max(1, Math.min(times, 20));
-        List<Map<String, Object>> calls = new ArrayList<>();
+        List<FeignCall> calls = new ArrayList<>();
         Set<Integer> distinctPorts = new LinkedHashSet<>();
         int fallbackCount = 0;
         for (int i = 0; i < n; i++) {
-            Map<String, Object> result = ProviderResponses.unwrap(providerClient.info());
-            boolean fallback = Boolean.TRUE.equals(result.get("fallback"));
+            ApiResponse<ProviderInfo> resp = providerClient.info();
+            boolean fallback = resp == null || resp.code() != ApiResponse.CODE_OK || resp.data() == null;
+            ProviderInfo data = fallback ? null : resp.data();
             if (fallback) {
                 fallbackCount++;
-            } else if (result.get("port") instanceof Number port) {
-                distinctPorts.add(port.intValue());
+            } else {
+                distinctPorts.add(data.port());
             }
-            Map<String, Object> one = new LinkedHashMap<>();
-            one.put("round", i + 1);
-            one.put("fallback", fallback);
-            one.put("port", result.get("port"));
-            one.put("instanceId", result.get("instanceId"));
-            one.put("reason", result.get("reason"));
-            calls.add(one);
+            String reason = fallback ? (resp == null ? "空响应" : resp.msg()) : null;
+            FeignCall call = FeignCall.builder()
+                    .round(i + 1)
+                    .fallback(fallback)
+                    .port(fallback ? null : data.port())
+                    .instanceId(fallback ? null : data.instanceId())
+                    .reason(reason)
+                    .build();
+            calls.add(call);
         }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("instancePort", instanceInfo.port());
-        body.put("times", n);
-        body.put("calls", calls);
-        body.put("distinctPorts", new ArrayList<>(distinctPorts));
-        body.put("fallbackCount", fallbackCount);
-        return body;
+        return FeignResponse.builder()
+                .instancePort(instanceInfo.port())
+                .times(n)
+                .calls(calls)
+                .distinctPorts(new ArrayList<>(distinctPorts))
+                .fallbackCount(fallbackCount)
+                .build();
     }
 
     /** 直接调用 /api/provider/work，供 Sentinel 降级/耗时实验使用。 */
     @GetMapping("/work")
-    public Map<String, Object> work(@RequestParam(defaultValue = "0") long ms,
-                                    @RequestParam(defaultValue = "false") boolean fail) {
-        Map<String, Object> result = new LinkedHashMap<>(ProviderResponses.unwrap(providerClient.work(ms, fail)));
-        result.put("calledByPort", instanceInfo.port());
-        return result;
+    public WorkResponse work(@RequestParam(defaultValue = "0") long ms,
+                             @RequestParam(defaultValue = "false") boolean fail) {
+        ApiResponse<ProviderWork> resp = providerClient.work(ms, fail);
+        if (resp == null || resp.code() != ApiResponse.CODE_OK || resp.data() == null) {
+            throw new IllegalStateException("provider 调用失败: " + (resp == null ? "空响应" : resp.msg()));
+        }
+        ProviderWork data = resp.data();
+        return WorkResponse.builder()
+                .instanceId(data.instanceId())
+                .port(data.port())
+                .host(data.host())
+                .timestamp(data.timestamp())
+                .workedMs(data.workedMs())
+                .calledByPort(instanceInfo.port())
+                .build();
     }
 
-    private List<Map<String, Object>> toViews(List<ServiceInstance> instances) {
-        List<Map<String, Object>> list = new ArrayList<>();
+    private List<ServiceInstanceView> toViews(List<ServiceInstance> instances) {
+        List<ServiceInstanceView> list = new ArrayList<>();
         for (ServiceInstance instance : instances) {
-            Map<String, Object> view = new LinkedHashMap<>();
-            view.put("instanceId", instance.getInstanceId());
-            view.put("serviceId", instance.getServiceId());
-            view.put("host", instance.getHost());
-            view.put("port", instance.getPort());
-            view.put("uri", instance.getUri().toString());
-            view.put("metadata", instance.getMetadata());
-            view.put("healthy", instance.isSecure() ? "https" : "http");
-            list.add(view);
+            list.add(ServiceInstanceView.builder()
+                    .instanceId(instance.getInstanceId())
+                    .serviceId(instance.getServiceId())
+                    .host(instance.getHost())
+                    .port(instance.getPort())
+                    .uri(instance.getUri().toString())
+                    .metadata(instance.getMetadata())
+                    .healthy(instance.isSecure() ? "https" : "http")
+                    .build());
         }
         return list;
     }

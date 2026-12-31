@@ -26,6 +26,12 @@ if python3 -c "import json; d=json.load(open('/tmp/sca_e2e_unknown.json')); asse
 else
   fail "unknown path returns NOT_FOUND body" "$(cat /tmp/sca_e2e_unknown.json)"
 fi
+PROVIDER_404_STATUS=$(curl -sS --max-time 5 -o /tmp/sca_e2e_provider404.json -w '%{http_code}' "$B/provider/api/no-such-path")
+if [ "$PROVIDER_404_STATUS" = "404" ] && python3 -c "import json; d=json.load(open('/tmp/sca_e2e_provider404.json')); assert d['code']==40400 and d['data'] is None, d" 2>/dev/null; then
+  pass "provider unknown path returns HTTP 404 + NOT_FOUND envelope"
+else
+  fail "provider unknown path returns HTTP 404 + NOT_FOUND envelope" "status=$PROVIDER_404_STATUS body=$(cat /tmp/sca_e2e_provider404.json)"
+fi
 
 echo "== 1. Nacos 配置中心 + @RefreshScope 热更新 =="
 GREETING="e2e-greeting-$(date +%s)"
@@ -43,6 +49,7 @@ check_json "nacos has lab-service and lab-provider instances" "$(curl -fsS --max
 echo "== 3. Sentinel 限流 + 熔断（规则经 Nacos 同步） =="
 curl -s --max-time 5 -X DELETE "$B/api/sentinel/rules/flow" >/dev/null || true
 curl -s --max-time 5 -X DELETE "$B/api/sentinel/rules/degrade" >/dev/null || true
+check_json "sentinel slow unwraps provider payload" "$(curl -fsS --max-time 5 "$B/api/sentinel/slow?slowMs=0")" "d['ok'] is True and isinstance(d.get('port'), int) and d.get('workedMs')==0"
 curl -fsS --max-time 5 -X POST "$B/api/sentinel/rules/flow" -H 'Content-Type: application/json' -d '{"qps":1}' >/dev/null
 sleep 2
 FLOW_CODES=$(seq 1 12 | xargs -P 12 -I{} curl -s -o /dev/null -w '%{http_code}\n' --max-time 5 "$B/api/sentinel/hello" | sort | uniq -c | tr '\n' ' ')
@@ -64,8 +71,6 @@ done
 echo "   熔断打开后 4 次调用状态码:$DEGRADE_CODES"
 echo "$DEGRADE_CODES" | grep -q '429' && pass "sentinel degrade opens circuit" || fail "sentinel degrade" "$DEGRADE_CODES"
 curl -fsS --max-time 5 -X DELETE "$B/api/sentinel/rules/degrade" >/dev/null
-check_json "sentinel slow unwraps provider payload" "$(curl -fsS --max-time 5 "$B/api/sentinel/slow?slowMs=0")" "d['ok'] is True and isinstance(d.get('port'), int) and d.get('workedMs')==0"
-
 echo "== 4. 多级缓存：穿透/击穿/雪崩/失效广播 =="
 curl -fsS --max-time 5 -X POST "$B/api/cache/stats/reset" >/dev/null
 check_json "cache-aside query returns source" "$(curl -fsS --max-time 5 "$B/api/cache/item/2")" "d['source'] in ('L1','L2','DB') and d['item']['id']==2"
@@ -93,8 +98,21 @@ echo "== 7. Outbox 本地消息表 + 幂等消费（经 RocketMQ 投递） =="
 BIZ="e2e-biz-$(date +%s)"
 curl -fsS --max-time 5 -X POST "$B/api/outbox/orders" -H 'Content-Type: application/json' \
   -d "{\"bizId\":\"$BIZ\",\"amount\":66.6,\"simulateSendFail\":true}" >/dev/null
-sleep 4
-check_json "outbox eventually SENT and order PAID" "$(curl -fsS --max-time 5 "$B/api/outbox/state")" "any(o['biz_id']=='$BIZ' and o['status']=='PAID' for o in d['orders']) and any(o['event_id'] and o['status']=='SENT' for o in d['outboxes'])"
+OUTBOX_OK=0
+OUTBOX_JSON=""
+for i in $(seq 1 25); do
+  OUTBOX_JSON=$(curl -fsS --max-time 5 "$B/api/outbox/state")
+  if echo "$OUTBOX_JSON" | python3 -c "import sys,json; r=json.load(sys.stdin); d=r['data']; assert r['code']==0 and any(o['biz_id']=='$BIZ' and o['status']=='PAID' for o in d['orders']) and any(x['event_id'] and x['status']=='SENT' for x in d['outboxes'])" 2>/dev/null; then
+    OUTBOX_OK=1
+    break
+  fi
+  sleep 1
+done
+if [ "$OUTBOX_OK" = "1" ]; then
+  pass "outbox eventually SENT and order PAID"
+else
+  fail "outbox eventually SENT and order PAID" "$OUTBOX_JSON"
+fi
 DUP_BODY=$(printf '{"bizId":"%s","amount":66.6}' "$BIZ")
 DUP_RESP=$(curl -fsS --max-time 5 -X POST "$B/api/outbox/orders" -H 'Content-Type: application/json' -d "$DUP_BODY")
 check_json "duplicate bizId is idempotent at API" "$DUP_RESP" "d['duplicateRequest'] is True"
@@ -103,8 +121,21 @@ echo "== 8. RocketMQ：Spring Cloud Stream RocketMQ binder =="
 curl -fsS --max-time 5 -X POST "$B/api/mq/reset" >/dev/null
 MQ_CONTENT="e2e-mq-$(date +%s)"
 check_json "send rocketmq message" "$(curl -fsS --max-time 15 -X POST "$B/api/mq/send" -H 'Content-Type: application/json' -d "{\"content\":\"$MQ_CONTENT\"}")" "d['sent'] is True"
-sleep 3
-check_json "rocketmq consumer receives message" "$(curl -fsS --max-time 5 "$B/api/mq/state")" "any(x['content']=='$MQ_CONTENT' and x['status']=='RECEIVED' for x in d['received'])"
+MQ_OK=0
+MQ_JSON=""
+for i in $(seq 1 15); do
+  MQ_JSON=$(curl -fsS --max-time 5 "$B/api/mq/state")
+  if echo "$MQ_JSON" | python3 -c "import sys,json; r=json.load(sys.stdin); d=r['data']; assert r['code']==0 and any(x['content']=='$MQ_CONTENT' and x['status']=='RECEIVED' for x in d['received'])" 2>/dev/null; then
+    MQ_OK=1
+    break
+  fi
+  sleep 1
+done
+if [ "$MQ_OK" = "1" ]; then
+  pass "rocketmq consumer receives message"
+else
+  fail "rocketmq consumer receives message" "$MQ_JSON"
+fi
 
 echo "== 9. MySQL 索引实验 =="
 curl -fsS --max-time 30 -X POST "$B/api/db/index/explain" -H 'Content-Type: application/json' -d '{"caseKey":"skip_leftmost"}' >/tmp/sca_e2e_skip.json

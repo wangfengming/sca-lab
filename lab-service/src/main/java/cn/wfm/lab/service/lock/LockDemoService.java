@@ -2,9 +2,7 @@ package cn.wfm.lab.service.lock;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -17,6 +15,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.lock.LockDtos.LockDemoRequest;
+import cn.wfm.lab.service.lock.LockDtos.LockDemoResponse;
 
 /**
  * 并发自增实验：同一份「读-改-写」代码，不加锁会丢更新；加 Redis 分布式锁后结果准确。
@@ -41,15 +41,15 @@ public class LockDemoService {
         this.instanceInfo = instanceInfo;
     }
 
-    public Map<String, Object> runDemo(Map<String, Object> request) {
-        String mode = String.valueOf(request.getOrDefault("mode", "redis"));
+    public LockDemoResponse runDemo(LockDemoRequest request) {
+        String mode = request.mode();
         if (!"none".equals(mode) && !"redis".equals(mode)) {
             throw new IllegalArgumentException("mode 只能是 none 或 redis");
         }
-        int threads = (int) clamp(intVal(request, "threads", 8), 1, 32);
-        int incrementsPerThread = (int) clamp(intVal(request, "incrementsPerThread", 10), 1, 50);
-        long workMs = clamp(intVal(request, "workMs", 5), 0, 200);
-        long leaseMs = clamp(intVal(request, "leaseMs", 3000), 300, 30000);
+        int threads = (int) clamp(request.threads(), 1, 32);
+        int incrementsPerThread = (int) clamp(request.incrementsPerThread(), 1, 50);
+        long workMs = clamp(request.workMs(), 0, 200);
+        long leaseMs = clamp(request.leaseMs(), 300, 30000);
         if (leaseMs < workMs * 2) {
             throw new IllegalArgumentException("leaseMs 至少应为 workMs 的 2 倍，否则锁会在业务执行期间过期（可自行体会）");
         }
@@ -102,19 +102,20 @@ public class LockDemoService {
         }
 
         Long actual = jdbcTemplate.queryForObject("SELECT value FROM lab_counter WHERE name = ?", Long.class, COUNTER_NAME);
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("mode", mode);
-        body.put("threads", threads);
-        body.put("incrementsPerThread", incrementsPerThread);
-        body.put("expected", expected);
-        body.put("actual", actual == null ? 0 : actual);
-        body.put("lostUpdates", expected - (actual == null ? 0 : actual));
-        body.put("workMs", workMs);
-        body.put("leaseMs", leaseMs);
-        body.put("elapsedMs", System.currentTimeMillis() - start);
-        body.put("errors", errors.get());
-        body.put("instancePort", instanceInfo.port());
-        return body;
+        long actualValue = actual == null ? 0 : actual;
+        return LockDemoResponse.builder()
+                .mode(mode)
+                .threads(threads)
+                .incrementsPerThread(incrementsPerThread)
+                .expected(expected)
+                .actual(actualValue)
+                .lostUpdates(expected - actualValue)
+                .workMs(workMs)
+                .leaseMs(leaseMs)
+                .elapsedMs(System.currentTimeMillis() - start)
+                .errors(errors.get())
+                .instancePort(instanceInfo.port())
+                .build();
     }
 
     private void incrementWithoutLock(long workMs) throws InterruptedException {
@@ -145,21 +146,6 @@ public class LockDemoService {
     private void sleep(long ms) throws InterruptedException {
         if (ms > 0) {
             Thread.sleep(ms);
-        }
-    }
-
-    private static long intVal(Map<String, Object> request, String key, long defaultValue) {
-        Object v = request.get(key);
-        if (v == null) {
-            return defaultValue;
-        }
-        if (v instanceof Number n) {
-            return n.longValue();
-        }
-        try {
-            return Long.parseLong(String.valueOf(v));
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(key + " 需为数字");
         }
     }
 

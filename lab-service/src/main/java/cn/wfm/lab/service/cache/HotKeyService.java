@@ -21,6 +21,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import cn.wfm.lab.service.config.InstanceInfo;
 import cn.wfm.lab.service.lock.RedisLockHelper;
+import cn.wfm.lab.service.cache.CacheDtos.HotKeyRequest;
+import cn.wfm.lab.service.cache.CacheDtos.HotKeyResponse;
+import cn.wfm.lab.service.cache.CacheDtos.HotKeyResultItem;
 import jakarta.annotation.PreDestroy;
 
 /**
@@ -57,12 +60,12 @@ public class HotKeyService {
         this.instanceInfo = instanceInfo;
     }
 
-    public Map<String, Object> hotDemo(Map<String, Object> request) {
-        long itemId = longVal(request, "itemId", 1);
-        String strategy = String.valueOf(request.getOrDefault("strategy", "mutex"));
-        int threads = (int) clamp(longVal(request, "threads", 12), 1, 64);
-        long dbDelayMs = clamp(longVal(request, "dbDelayMs", 200), 0, 5000);
-        long logicalTtlMs = clamp(longVal(request, "logicalTtlMs", 1500), 200, 60000);
+    public HotKeyResponse hotDemo(HotKeyRequest request) {
+        long itemId = request.itemId();
+        String strategy = request.strategy();
+        int threads = (int) clamp(request.threads(), 1, 64);
+        long dbDelayMs = clamp(request.dbDelayMs(), 0, 5000);
+        long logicalTtlMs = clamp(request.logicalTtlMs(), 200, 60000);
 
         Item exists = findItem(itemId);
         if (exists == null) {
@@ -75,7 +78,10 @@ public class HotKeyService {
 
         if ("logical".equals(strategy)) {
             // 预热成“已逻辑过期”的旧值：模拟刚好在过期瞬间涌入大量请求
-            String stale = writeJson(new LogicalValue(exists, System.currentTimeMillis() - 1000));
+            String stale = writeJson(LogicalValue.builder()
+                    .item(exists)
+                    .expireAt(System.currentTimeMillis() - 1000)
+                    .build());
             redis.opsForValue().set(logicalKey, stale, Duration.ofSeconds(300));
         }
 
@@ -88,7 +94,7 @@ public class HotKeyService {
         });
         CountDownLatch ready = new CountDownLatch(threads);
         CountDownLatch go = new CountDownLatch(1);
-        List<Future<Map<String, Object>>> futures = new ArrayList<>();
+        List<Future<HotKeyResultItem>> futures = new ArrayList<>();
         long start = System.currentTimeMillis();
         try {
             for (int i = 0; i < threads; i++) {
@@ -101,24 +107,23 @@ public class HotKeyService {
                         case "logical" -> logicalGet(itemId, dbDelayMs, logicalTtlMs, rebuilds, staleReturns);
                         default -> mutexGet(itemId, dbDelayMs, rebuilds);
                     };
-                    Map<String, Object> one = new LinkedHashMap<>();
-                    one.put("source", source);
-                    one.put("elapsedMs", System.currentTimeMillis() - t0);
-                    return one;
+                    return HotKeyResultItem.builder()
+                            .source(source)
+                            .elapsedMs(System.currentTimeMillis() - t0)
+                            .build();
                 }));
             }
             ready.await(5, TimeUnit.SECONDS);
             go.countDown();
 
-            List<Map<String, Object>> results = new ArrayList<>();
+            List<HotKeyResultItem> results = new ArrayList<>();
             Map<String, Integer> sourceCounts = new LinkedHashMap<>();
             long maxElapsed = 0;
-            for (Future<Map<String, Object>> future : futures) {
-                Map<String, Object> one = future.get(15, TimeUnit.SECONDS);
+            for (Future<HotKeyResultItem> future : futures) {
+                HotKeyResultItem one = future.get(15, TimeUnit.SECONDS);
                 results.add(one);
-                String source = String.valueOf(one.get("source"));
-                sourceCounts.merge(source, 1, Integer::sum);
-                maxElapsed = Math.max(maxElapsed, ((Number) one.get("elapsedMs")).longValue());
+                sourceCounts.merge(one.source(), 1, Integer::sum);
+                maxElapsed = Math.max(maxElapsed, one.elapsedMs());
             }
 
             boolean freshAfterWait = false;
@@ -136,22 +141,22 @@ public class HotKeyService {
                 }
             }
 
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("strategy", strategy);
-            body.put("threads", threads);
-            body.put("dbDelayMs", dbDelayMs);
-            body.put("logicalTtlMs", logicalTtlMs);
-            body.put("itemId", itemId);
-            body.put("dbRebuildCount", rebuilds.get());
-            body.put("staleReturns", staleReturns.get());
-            body.put("sourceCounts", sourceCounts);
-            body.put("maxRequestElapsedMs", maxElapsed);
-            body.put("wallElapsedMs", System.currentTimeMillis() - start);
-            body.put("freshAfterWait", "logical".equals(strategy) ? freshAfterWait : true);
-            body.put("waitPollMs", waitPollMs);
-            body.put("results", results);
-            body.put("instancePort", instanceInfo.port());
-            return body;
+            return HotKeyResponse.builder()
+                    .strategy(strategy)
+                    .threads(threads)
+                    .dbDelayMs(dbDelayMs)
+                    .logicalTtlMs(logicalTtlMs)
+                    .itemId(itemId)
+                    .dbRebuildCount(rebuilds.get())
+                    .staleReturns(staleReturns.get())
+                    .sourceCounts(sourceCounts)
+                    .maxRequestElapsedMs(maxElapsed)
+                    .wallElapsedMs(System.currentTimeMillis() - start)
+                    .freshAfterWait("logical".equals(strategy) ? freshAfterWait : true)
+                    .waitPollMs(waitPollMs)
+                    .results(results)
+                    .instancePort(instanceInfo.port())
+                    .build();
         } catch (Exception e) {
             throw new IllegalStateException("热点 key 实验失败: " + e.getMessage(), e);
         } finally {
@@ -223,7 +228,10 @@ public class HotKeyService {
                             Item fresh = findItem(id);
                             if (fresh != null) {
                                 redis.opsForValue().set(key,
-                                        writeJson(new LogicalValue(fresh, System.currentTimeMillis() + logicalTtlMs)),
+                                        writeJson(LogicalValue.builder()
+                                                .item(fresh)
+                                                .expireAt(System.currentTimeMillis() + logicalTtlMs)
+                                                .build()),
                                         Duration.ofSeconds(300));
                             }
                         }
@@ -249,7 +257,10 @@ public class HotKeyService {
                         Item fresh = findItem(id);
                         if (fresh != null) {
                             redis.opsForValue().set(key,
-                                    writeJson(new LogicalValue(fresh, System.currentTimeMillis() + logicalTtlMs)),
+                                    writeJson(LogicalValue.builder()
+                                            .item(fresh)
+                                            .expireAt(System.currentTimeMillis() + logicalTtlMs)
+                                            .build()),
                                     Duration.ofSeconds(300));
                         }
                     } finally {
@@ -286,8 +297,13 @@ public class HotKeyService {
     private Item findItem(long id) {
         List<Item> list = jdbcTemplate.query(
                 "SELECT id, name, price, stock, updated_at FROM lab_item WHERE id = ?",
-                (rs, rowNum) -> new Item(rs.getLong("id"), rs.getString("name"), rs.getBigDecimal("price"),
-                        rs.getInt("stock"), rs.getTimestamp("updated_at").toLocalDateTime()), id);
+                (rs, rowNum) -> Item.builder()
+                        .id(rs.getLong("id"))
+                        .name(rs.getString("name"))
+                        .price(rs.getBigDecimal("price"))
+                        .stock(rs.getInt("stock"))
+                        .updatedAt(rs.getTimestamp("updated_at").toLocalDateTime())
+                        .build(), id);
         return list.isEmpty() ? null : list.get(0);
     }
 
@@ -299,21 +315,6 @@ public class HotKeyService {
             Thread.sleep(ms);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        }
-    }
-
-    private static long longVal(Map<String, Object> request, String key, long defaultValue) {
-        Object v = request.get(key);
-        if (v == null) {
-            return defaultValue;
-        }
-        if (v instanceof Number n) {
-            return n.longValue();
-        }
-        try {
-            return Long.parseLong(String.valueOf(v));
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(key + " 需为数字");
         }
     }
 

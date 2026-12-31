@@ -2,7 +2,6 @@ package cn.wfm.lab.service.cache;
 
 import java.math.BigDecimal;
 import java.time.Duration;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
@@ -20,6 +19,11 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 
 import cn.wfm.lab.service.config.DynamicConfig;
 import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.cache.CacheDtos.CacheEvictResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemUpdateRequest;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemUpdateResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheStatsResponse;
 
 /**
  * Cache-Aside + 多级缓存：
@@ -72,7 +76,7 @@ public class ItemCacheService {
     }
 
     /** 返回结果里带 source（L1/L2/DB/...）与实例端口，便于前端观察缓存命中路径。 */
-    public Map<String, Object> getItem(long id, boolean useCache) {
+    public CacheItemResponse getItem(long id, boolean useCache) {
         long start = System.currentTimeMillis();
         String key = KEY_PREFIX + id;
         boolean l1Enabled = dynamicConfig.isL1Enabled();
@@ -142,19 +146,13 @@ public class ItemCacheService {
         return view(id, item, "DB", start, l1Enabled);
     }
 
-    public Map<String, Object> updateItem(long id, Map<String, Object> request) {
-        String name = String.valueOf(request.getOrDefault("name", ""));
+    public CacheItemUpdateResponse updateItem(long id, CacheItemUpdateRequest request) {
+        String name = request.name() == null ? "" : request.name();
         if (name.isBlank()) {
             throw new IllegalArgumentException("name 不能为空");
         }
-        BigDecimal price;
-        int stock;
-        try {
-            price = new BigDecimal(String.valueOf(request.getOrDefault("price", "0")));
-            stock = Integer.parseInt(String.valueOf(request.getOrDefault("stock", "0")));
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("price / stock 格式不正确");
-        }
+        BigDecimal price = request.price() == null ? BigDecimal.ZERO : request.price();
+        int stock = request.stock() == null ? 0 : request.stock();
         int updated = jdbcTemplate.update(
                 "UPDATE lab_item SET name = ?, price = ?, stock = ?, updated_at = NOW(3) WHERE id = ?",
                 name, price, stock, id);
@@ -163,21 +161,17 @@ public class ItemCacheService {
         }
         invalidate(id);
         Item item = findItem(id);
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("updated", true);
-        body.put("item", item);
-        body.put("instancePort", instanceInfo.port());
-        body.put("message", "已写库并失效 L1/L2；并通过 Redis Pub/Sub 通知所有实例失效各自 L1");
-        return body;
+        return CacheItemUpdateResponse.builder()
+                .updated(true)
+                .item(item)
+                .instancePort(instanceInfo.port())
+                .message("已写库并失效 L1/L2；并通过 Redis Pub/Sub 通知所有实例失效各自 L1")
+                .build();
     }
 
-    public Map<String, Object> evict(long id) {
+    public CacheEvictResponse evict(long id) {
         invalidate(id);
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("evicted", true);
-        body.put("id", id);
-        body.put("instancePort", instanceInfo.port());
-        return body;
+        return CacheEvictResponse.builder().evicted(true).id(id).instancePort(instanceInfo.port()).build();
     }
 
     /** 写库后调用：删 L2 → 删本机 L1 → 广播让其他实例删 L1。 */
@@ -195,33 +189,40 @@ public class ItemCacheService {
         stats.incInvalidationReceived();
     }
 
-    public Map<String, Object> statsView() {
-        Map<String, Object> body = new LinkedHashMap<>(stats.snapshot());
-        body.put("instancePort", instanceInfo.port());
-        body.put("l1Enabled", dynamicConfig.isL1Enabled());
-        body.put("l1EstimatedSize", l1.estimatedSize());
-        return body;
+    public CacheStatsResponse statsView() {
+        return CacheStatsResponse.builder()
+                .l1Hit(stats.l1Hit())
+                .l2Hit(stats.l2Hit())
+                .dbHit(stats.dbHit())
+                .nullHit(stats.nullHit())
+                .invalidationPublish(stats.invalidationPublish())
+                .invalidationReceived(stats.invalidationReceived())
+                .instancePort(instanceInfo.port())
+                .l1Enabled(dynamicConfig.isL1Enabled())
+                .l1EstimatedSize(l1.estimatedSize())
+                .build();
     }
 
-    private Map<String, Object> view(long id, Item item, String source, long start, boolean l1Enabled) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("id", id);
-        body.put("item", item);
-        body.put("source", source);
-        body.put("elapsedMs", System.currentTimeMillis() - start);
-        body.put("instancePort", instanceInfo.port());
-        body.put("l1Enabled", l1Enabled);
-        body.put("ttlSeconds", dynamicConfig.getCacheTtlSeconds());
-        return body;
+    private CacheItemResponse view(long id, Item item, String source, long start, boolean l1Enabled) {
+        return CacheItemResponse.builder()
+                .id(id)
+                .item(item)
+                .source(source)
+                .elapsedMs(System.currentTimeMillis() - start)
+                .instancePort(instanceInfo.port())
+                .l1Enabled(l1Enabled)
+                .ttlSeconds(dynamicConfig.getCacheTtlSeconds())
+                .build();
     }
 
     private Item mapItem(java.sql.ResultSet rs) throws java.sql.SQLException {
-        return new Item(
-                rs.getLong("id"),
-                rs.getString("name"),
-                rs.getBigDecimal("price"),
-                rs.getInt("stock"),
-                rs.getTimestamp("updated_at").toLocalDateTime());
+        return Item.builder()
+                .id(rs.getLong("id"))
+                .name(rs.getString("name"))
+                .price(rs.getBigDecimal("price"))
+                .stock(rs.getInt("stock"))
+                .updatedAt(rs.getTimestamp("updated_at").toLocalDateTime())
+                .build();
     }
 
     private String writeJson(Object value) {

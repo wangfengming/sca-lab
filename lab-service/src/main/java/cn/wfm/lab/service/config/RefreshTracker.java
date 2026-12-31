@@ -2,9 +2,7 @@ package cn.wfm.lab.service.config;
 
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.springframework.cloud.context.environment.EnvironmentChangeEvent;
@@ -26,11 +24,15 @@ public class RefreshTracker implements ApplicationListener<EnvironmentChangeEven
         lastChangedKeys = new ArrayList<>(event.getKeys());
     }
 
-    public Map<String, Object> view() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("count", count.get());
-        body.put("lastRefreshAt", lastRefreshAt);
-        body.put("lastChangedKeys", lastChangedKeys);
-        return body;
+    public int count() {
+        return count.get();
+    }
+
+    public long lastRefreshAt() {
+        return lastRefreshAt;
+    }
+
+    public List<String> lastChangedKeys() {
+        return lastChangedKeys;
     }
 }

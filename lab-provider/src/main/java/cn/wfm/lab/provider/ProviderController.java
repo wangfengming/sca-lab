@@ -2,8 +2,6 @@ package cn.wfm.lab.provider;
 
 import java.net.InetAddress;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -25,14 +23,14 @@ public class ProviderController {
     private int port;
 
     @GetMapping("/info")
-    public Map<String, Object> info() {
-        return ok(infoData());
+    public ApiResponse<ProviderInfo> info() {
+        return ApiResponse.ok(infoData());
     }
 
     /** 模拟耗时调用，ms 由调用方指定；fail=true 时抛错，用来观察 Feign 熔断/降级。 */
     @GetMapping("/work")
-    public Map<String, Object> work(@RequestParam(defaultValue = "0") long ms,
-                                    @RequestParam(defaultValue = "false") boolean fail) {
+    public ApiResponse<ProviderWork> work(@RequestParam(defaultValue = "0") long ms,
+                                          @RequestParam(defaultValue = "false") boolean fail) {
         if (ms > 0) {
             try {
                 Thread.sleep(ms);
@@ -43,26 +41,23 @@ public class ProviderController {
         if (fail) {
             throw new IllegalStateException("provider 模拟业务异常");
         }
-        Map<String, Object> body = infoData();
-        body.put("workedMs", ms);
-        return ok(body);
+        ProviderInfo info = infoData();
+        return ApiResponse.ok(ProviderWork.builder()
+                .instanceId(info.instanceId())
+                .port(info.port())
+                .host(info.host())
+                .timestamp(info.timestamp())
+                .workedMs(ms)
+                .build());
     }
 
-    private Map<String, Object> infoData() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("instanceId", INSTANCE_ID);
-        body.put("port", port);
-        body.put("host", HOST_NAME);
-        body.put("timestamp", Instant.now().toEpochMilli());
-        return body;
-    }
-
-    private Map<String, Object> ok(Map<String, Object> data) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("code", 0);
-        body.put("msg", "ok");
-        body.put("data", data);
-        return body;
+    private ProviderInfo infoData() {
+        return ProviderInfo.builder()
+                .instanceId(INSTANCE_ID)
+                .port(port)
+                .host(HOST_NAME)
+                .timestamp(Instant.now().toEpochMilli())
+                .build();
     }
 
     private static String resolveHostName() {

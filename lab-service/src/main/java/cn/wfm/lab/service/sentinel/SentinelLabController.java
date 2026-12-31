@@ -1,8 +1,5 @@
 package cn.wfm.lab.service.sentinel;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
-
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -15,6 +12,11 @@ import org.springframework.web.bind.annotation.RestController;
 
 import cn.wfm.lab.service.config.ApiResponse;
 import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.sentinel.SentinelDtos.DegradeRuleRequest;
+import cn.wfm.lab.service.sentinel.SentinelDtos.FlowRuleRequest;
+import cn.wfm.lab.service.sentinel.SentinelDtos.HelloResponse;
+import cn.wfm.lab.service.sentinel.SentinelDtos.RulesResponse;
+import cn.wfm.lab.service.sentinel.SentinelDtos.SlowResponse;
 
 @RestController
 @RequestMapping("/api/sentinel")
@@ -31,54 +33,46 @@ public class SentinelLabController {
     }
 
     @GetMapping("/hello")
-    public ResponseEntity<ApiResponse<Map<String, Object>>> hello(@RequestParam(defaultValue = "0") long slowMs) {
-        return wrap(demoService.hello(slowMs));
+    public ResponseEntity<ApiResponse<HelloResponse>> hello(@RequestParam(defaultValue = "0") long slowMs) {
+        HelloResponse result = demoService.hello(slowMs);
+        return wrap(result, Boolean.TRUE.equals(result.blocked()), result.message());
     }
 
     @GetMapping("/slow")
-    public ResponseEntity<ApiResponse<Map<String, Object>>> slow(@RequestParam(defaultValue = "300") long slowMs) {
-        return wrap(demoService.slow(slowMs));
+    public ResponseEntity<ApiResponse<SlowResponse>> slow(@RequestParam(defaultValue = "300") long slowMs) {
+        SlowResponse result = demoService.slow(slowMs);
+        return wrap(result, Boolean.TRUE.equals(result.blocked()), result.message());
     }
 
     @GetMapping("/rules")
-    public Map<String, Object> rules() {
-        Map<String, Object> body = new LinkedHashMap<>(ruleService.rules());
-        body.put("instancePort", instanceInfo.port());
-        return body;
+    public RulesResponse rules() {
+        return ruleService.rules().withInstancePort(instanceInfo.port());
     }
 
     @PostMapping("/rules/flow")
-    public Map<String, Object> flow(@RequestBody Map<String, Object> request) {
-        double qps = Double.parseDouble(String.valueOf(request.getOrDefault("qps", 2)));
-        Map<String, Object> body = new LinkedHashMap<>(ruleService.applyFlowRule(qps));
-        body.put("instancePort", instanceInfo.port());
-        return body;
+    public RulesResponse flow(@RequestBody FlowRuleRequest request) {
+        return ruleService.applyFlowRule(request.qps()).withInstancePort(instanceInfo.port());
     }
 
     @DeleteMapping("/rules/flow")
-    public Map<String, Object> clearFlow() {
-        return ruleService.clearFlowRule();
+    public RulesResponse clearFlow() {
+        return ruleService.clearFlowRule().withInstancePort(instanceInfo.port());
     }
 
     @PostMapping("/rules/degrade")
-    public Map<String, Object> degrade(@RequestBody Map<String, Object> request) {
-        double rtMs = Double.parseDouble(String.valueOf(request.getOrDefault("rtMs", 200)));
-        int timeWindow = Integer.parseInt(String.valueOf(request.getOrDefault("timeWindowSeconds", 5)));
-        int minReq = Integer.parseInt(String.valueOf(request.getOrDefault("minRequestAmount", 3)));
-        Map<String, Object> body = new LinkedHashMap<>(ruleService.applyDegradeRule(rtMs, timeWindow, minReq));
-        body.put("instancePort", instanceInfo.port());
-        return body;
+    public RulesResponse degrade(@RequestBody DegradeRuleRequest request) {
+        return ruleService.applyDegradeRule(request.rtMs(), request.timeWindowSeconds(), request.minRequestAmount())
+                .withInstancePort(instanceInfo.port());
     }
 
     @DeleteMapping("/rules/degrade")
-    public Map<String, Object> clearDegrade() {
-        return ruleService.clearDegradeRule();
+    public RulesResponse clearDegrade() {
+        return ruleService.clearDegradeRule().withInstancePort(instanceInfo.port());
     }
 
-    private ResponseEntity<ApiResponse<Map<String, Object>>> wrap(Map<String, Object> result) {
-        boolean blocked = Boolean.TRUE.equals(result.get("blocked"));
+    private <T> ResponseEntity<ApiResponse<T>> wrap(T result, boolean blocked, String message) {
         if (blocked) {
-            String msg = String.valueOf(result.getOrDefault("message", "被 Sentinel 拦截"));
+            String msg = message == null ? "被 Sentinel 拦截" : message;
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .body(ApiResponse.error(ApiResponse.CODE_TOO_MANY_REQUESTS, msg, result));
         }

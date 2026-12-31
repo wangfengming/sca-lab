@@ -1,9 +1,11 @@
 package cn.wfm.lab.service.outbox;
 
 import java.math.BigDecimal;
-import java.util.LinkedHashMap;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -17,7 +19,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import cn.wfm.lab.service.common.OperationResult;
 import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.outbox.OutboxDtos.ConsumeLogView;
+import cn.wfm.lab.service.outbox.OutboxDtos.EventView;
+import cn.wfm.lab.service.outbox.OutboxDtos.OrderView;
+import cn.wfm.lab.service.outbox.OutboxDtos.OutboxCreateResponse;
+import cn.wfm.lab.service.outbox.OutboxDtos.OutboxEvent;
+import cn.wfm.lab.service.outbox.OutboxDtos.OutboxOrderRequest;
+import cn.wfm.lab.service.outbox.OutboxDtos.OutboxRedeliverResponse;
+import cn.wfm.lab.service.outbox.OutboxDtos.OutboxStateResponse;
+import cn.wfm.lab.service.outbox.OutboxDtos.OutboxView;
 
 /**
  * 本地消息表（Transactional Outbox）+ 幂等消费，消息通过 RocketMQ 投递：
@@ -57,81 +69,90 @@ public class OutboxService {
         this.streamSender = streamSender;
     }
 
+    /** 本地事务返回：新建时带 eventId，重复请求时带已有订单。 */
+    private record CreateTxResult(boolean duplicateRequest, OrderView order, String eventId) {
+    }
+
+    /** lab_outbox 中待发送记录的最小视图。 */
+    private record OutboxRecord(String eventId, String payload, String status, int attempts) {
+    }
+
+    private record RedeliverRecord(long id, String eventId, String payload) {
+    }
+
     /** API 幂等：bizId 重复时直接返回已有订单，不重复建单/写欠条。 */
-    public Map<String, Object> createOrder(Map<String, Object> request) {
-        String bizId = String.valueOf(request.getOrDefault("bizId", "")).trim();
+    public OutboxCreateResponse createOrder(OutboxOrderRequest request) {
+        String bizId = request.bizId() == null ? "" : request.bizId().trim();
         if (bizId.isEmpty()) {
             bizId = "order-" + UUID.randomUUID().toString().substring(0, 8);
         }
         if (bizId.length() > 60) {
             throw new IllegalArgumentException("bizId 长度不能超过 60");
         }
-        BigDecimal amount;
-        try {
-            amount = new BigDecimal(String.valueOf(request.getOrDefault("amount", "99.00")));
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("amount 需为数字");
-        }
+        BigDecimal amount = request.amount();
         if (amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("amount 需大于 0");
         }
-        boolean simulateSendFail = Boolean.parseBoolean(String.valueOf(request.getOrDefault("simulateSendFail", false)));
+        boolean simulateSendFail = request.simulateSendFail();
         String finalBizId = bizId;
 
-        Map<String, Object> txResult = transactionTemplate.execute(status -> {
-            List<Map<String, Object>> existing = jdbcTemplate.queryForList(
-                    "SELECT id, biz_id, amount, status, created_at, updated_at FROM lab_order WHERE biz_id = ?", finalBizId);
+        CreateTxResult txResult = transactionTemplate.execute(status -> {
+            List<OrderView> existing = jdbcTemplate.query(
+                    "SELECT id, biz_id, amount, status, created_at, updated_at FROM lab_order WHERE biz_id = ?",
+                    (rs, n) -> mapOrder(rs), finalBizId);
             if (!existing.isEmpty()) {
-                Map<String, Object> dup = new LinkedHashMap<>();
-                dup.put("duplicateRequest", true);
-                dup.put("order", existing.get(0));
-                return dup;
+                return new CreateTxResult(true, existing.get(0), null);
             }
             jdbcTemplate.update(
                     "INSERT INTO lab_order(biz_id, amount, status, created_at, updated_at) VALUES (?, ?, 'CREATED', NOW(3), NOW(3))",
                     finalBizId, amount);
             String eventId = "evt-" + UUID.randomUUID().toString().substring(0, 12);
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("eventId", eventId);
-            payload.put("bizId", finalBizId);
-            payload.put("amount", amount);
-            payload.put("simulateFail", simulateSendFail);
+            OutboxEvent event = OutboxEvent.builder()
+                    .eventId(eventId)
+                    .bizId(finalBizId)
+                    .amount(amount)
+                    .simulateFail(simulateSendFail)
+                    .build();
             jdbcTemplate.update("""
                     INSERT INTO lab_outbox(event_id, topic, payload, status, attempts, created_at)
                     VALUES (?, ?, ?, 'PENDING', 0, NOW(3))
-                    """, eventId, TOPIC, writeJson(payload));
-            Map<String, Object> created = new LinkedHashMap<>();
-            created.put("duplicateRequest", false);
-            created.put("eventId", eventId);
-            return created;
+                    """, eventId, TOPIC, writeJson(event));
+            return new CreateTxResult(false, null, eventId);
         });
+        if (txResult == null) {
+            throw new IllegalStateException("创建订单事务未返回结果");
+        }
 
-        if (!Boolean.TRUE.equals(txResult.get("duplicateRequest"))) {
+        if (!txResult.duplicateRequest()) {
             // 事务提交后立即尝试发送一次；失败/模拟失败留给定时扫表兜底
             try {
-                publishOne((String) txResult.get("eventId"));
+                publishOne(txResult.eventId());
             } catch (Exception e) {
                 log.warn("立即发送 outbox 失败（将由定时任务重试）: {}", e.getMessage());
             }
         }
 
-        Map<String, Object> body = new LinkedHashMap<>(txResult);
-        body.put("instancePort", instanceInfo.port());
-        body.put("message", Boolean.TRUE.equals(txResult.get("duplicateRequest"))
+        String message = txResult.duplicateRequest()
                 ? "bizId 已存在：幂等返回已有订单（没有新增 outbox）"
-                : "同一本地事务已写入 lab_order + lab_outbox(PENDING)，随后尝试投递 RocketMQ");
-        return body;
+                : "同一本地事务已写入 lab_order + lab_outbox(PENDING)，随后尝试投递 RocketMQ";
+        return OutboxCreateResponse.builder()
+                .duplicateRequest(txResult.duplicateRequest())
+                .order(txResult.order())
+                .eventId(txResult.eventId())
+                .instancePort(instanceInfo.port())
+                .message(message)
+                .build();
     }
 
     /** 定时兜底：扫 PENDING 欠条重发。多实例同时扫也无妨：消费端幂等。 */
     @Scheduled(fixedDelay = 1500)
     public void pollPending() {
         try {
-            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                    "SELECT event_id FROM lab_outbox WHERE status = 'PENDING' ORDER BY id LIMIT 20");
-            for (Map<String, Object> row : rows) {
+            List<String> eventIds = jdbcTemplate.queryForList(
+                    "SELECT event_id FROM lab_outbox WHERE status = 'PENDING' ORDER BY id LIMIT 20", String.class);
+            for (String eventId : eventIds) {
                 try {
-                    publishOne(String.valueOf(row.get("event_id")));
+                    publishOne(eventId);
                 } catch (Exception e) {
                     log.debug("轮询发送 outbox 失败: {}", e.getMessage());
                 }
@@ -142,19 +163,20 @@ public class OutboxService {
     }
 
     private boolean publishOne(String eventId) {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT id, event_id, topic, payload, status, attempts FROM lab_outbox WHERE event_id = ?", eventId);
+        List<OutboxRecord> rows = jdbcTemplate.query(
+                "SELECT event_id, payload, status, attempts FROM lab_outbox WHERE event_id = ?",
+                (rs, n) -> new OutboxRecord(rs.getString("event_id"), rs.getString("payload"),
+                        rs.getString("status"), rs.getInt("attempts")), eventId);
         if (rows.isEmpty()) {
             return false;
         }
-        Map<String, Object> row = rows.get(0);
-        if (!"PENDING".equals(row.get("status"))) {
+        OutboxRecord record = rows.get(0);
+        if (!"PENDING".equals(record.status())) {
             return false;
         }
-        int attempts = ((Number) row.get("attempts")).intValue() + 1;
-        String payload = String.valueOf(row.get("payload"));
-        Map<String, Object> payloadMap = readMap(payload);
-        boolean simulateFail = payloadMap != null && Boolean.TRUE.equals(payloadMap.get("simulateFail"));
+        int attempts = record.attempts() + 1;
+        OutboxEvent event = readEvent(record.payload());
+        boolean simulateFail = event != null && event.simulateFail();
         if (simulateFail && attempts == 1) {
             // 模拟第一次发送失败：只累计 attempts，状态保持 PENDING，等下一轮兜底重发
             jdbcTemplate.update("UPDATE lab_outbox SET attempts = ? WHERE event_id = ? AND status = 'PENDING'",
@@ -162,7 +184,7 @@ public class OutboxService {
             return false;
         }
         try {
-            streamSender.send(OUTBOX_OUT_BINDING, payload);
+            streamSender.send(OUTBOX_OUT_BINDING, record.payload());
             jdbcTemplate.update("""
                     UPDATE lab_outbox SET status = 'SENT', sent_at = NOW(3), attempts = ?
                     WHERE event_id = ? AND status = 'PENDING'
@@ -180,14 +202,11 @@ public class OutboxService {
      * 本地事务成功后正常返回即 ACK；处理失败抛异常让 broker 重投；重复投递被唯一键挡住并计数。
      */
     public void handleEvent(String body) {
-        Map<String, Object> msg = readMap(body);
-        if (msg == null) {
+        OutboxEvent event = readEvent(body);
+        if (event == null) {
             log.warn("忽略无法解析的 outbox 事件消息: {}", body);
             return;
         }
-        String eventId = String.valueOf(msg.get("eventId"));
-        String bizId = String.valueOf(msg.get("bizId"));
-        BigDecimal amount = new BigDecimal(String.valueOf(msg.get("amount")));
         try {
             // 幂等消费：consume_log 唯一键 (event_id, topic) + order_event 唯一键;
             // 插入日志、写业务结果、更新订单状态在同一个本地事务里
@@ -195,12 +214,13 @@ public class OutboxService {
                 jdbcTemplate.update("""
                         INSERT INTO lab_consume_log(event_id, topic, consumer, status, consumed_at)
                         VALUES (?, ?, ?, 'PROCESSED', NOW(3))
-                        """, eventId, TOPIC, consumerName);
+                        """, event.eventId(), TOPIC, consumerName);
                 jdbcTemplate.update("""
                         INSERT INTO lab_order_event(event_id, biz_id, amount, processed_at)
                         VALUES (?, ?, ?, NOW(3))
-                        """, eventId, bizId, amount);
-                jdbcTemplate.update("UPDATE lab_order SET status = 'PAID', updated_at = NOW(3) WHERE biz_id = ?", bizId);
+                        """, event.eventId(), event.bizId(), event.amount());
+                jdbcTemplate.update("UPDATE lab_order SET status = 'PAID', updated_at = NOW(3) WHERE biz_id = ?",
+                        event.bizId());
             });
         } catch (DuplicateKeyException e) {
             // 重复投递：唯一键冲突 → 跳过业务，正常返回即 ACK
@@ -208,65 +228,103 @@ public class OutboxService {
         }
     }
 
-    public Map<String, Object> redeliver(long outboxId) {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT id, event_id, topic, payload FROM lab_outbox WHERE id = ?", outboxId);
+    public OutboxRedeliverResponse redeliver(long outboxId) {
+        List<RedeliverRecord> rows = jdbcTemplate.query(
+                "SELECT id, event_id, payload FROM lab_outbox WHERE id = ?",
+                (rs, n) -> new RedeliverRecord(rs.getLong("id"), rs.getString("event_id"), rs.getString("payload")),
+                outboxId);
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("outbox 记录不存在: " + outboxId);
         }
-        Map<String, Object> row = rows.get(0);
-        streamSender.send(OUTBOX_OUT_BINDING, String.valueOf(row.get("payload")));
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("redelivered", true);
-        body.put("eventId", row.get("event_id"));
-        body.put("instancePort", instanceInfo.port());
-        body.put("message", "已重复投递同一条事件到 RocketMQ，观察 order_event / consume_log 是否重复（应被唯一键幂等拦住）");
-        return body;
+        RedeliverRecord row = rows.get(0);
+        streamSender.send(OUTBOX_OUT_BINDING, row.payload());
+        return OutboxRedeliverResponse.builder()
+                .redelivered(true)
+                .eventId(row.eventId())
+                .instancePort(instanceInfo.port())
+                .message("已重复投递同一条事件到 RocketMQ，观察 order_event / consume_log 是否重复（应被唯一键幂等拦住）")
+                .build();
     }
 
-    public Map<String, Object> state() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("instancePort", instanceInfo.port());
-        body.put("orders", jdbcTemplate.queryForList("""
+    public OutboxStateResponse state() {
+        List<OrderView> orders = jdbcTemplate.query("""
                 SELECT id, biz_id, amount, status, created_at, updated_at
                 FROM lab_order ORDER BY id DESC LIMIT 20
-                """));
-        body.put("outboxes", jdbcTemplate.queryForList("""
+                """, (rs, n) -> mapOrder(rs));
+        List<OutboxView> outboxes = jdbcTemplate.query("""
                 SELECT id, event_id, topic, status, attempts, created_at, sent_at
                 FROM lab_outbox ORDER BY id DESC LIMIT 20
-                """));
-        body.put("events", jdbcTemplate.queryForList("""
+                """, (rs, n) -> OutboxView.builder()
+                .id(rs.getLong("id"))
+                .eventId(rs.getString("event_id"))
+                .topic(rs.getString("topic"))
+                .status(rs.getString("status"))
+                .attempts(rs.getInt("attempts"))
+                .createdAt(toDateTime(rs.getTimestamp("created_at")))
+                .sentAt(toDateTime(rs.getTimestamp("sent_at")))
+                .build());
+        List<EventView> events = jdbcTemplate.query("""
                 SELECT id, event_id, biz_id, amount, processed_at
                 FROM lab_order_event ORDER BY id DESC LIMIT 20
-                """));
-        body.put("consumeLogs", jdbcTemplate.queryForList("""
+                """, (rs, n) -> EventView.builder()
+                .id(rs.getLong("id"))
+                .eventId(rs.getString("event_id"))
+                .bizId(rs.getString("biz_id"))
+                .amount(rs.getBigDecimal("amount"))
+                .processedAt(toDateTime(rs.getTimestamp("processed_at")))
+                .build());
+        List<ConsumeLogView> consumeLogs = jdbcTemplate.query("""
                 SELECT id, event_id, consumer, status, consumed_at
                 FROM lab_consume_log ORDER BY id DESC LIMIT 20
-                """));
+                """, (rs, n) -> ConsumeLogView.builder()
+                .id(rs.getLong("id"))
+                .eventId(rs.getString("event_id"))
+                .consumer(rs.getString("consumer"))
+                .status(rs.getString("status"))
+                .consumedAt(toDateTime(rs.getTimestamp("consumed_at")))
+                .build());
         String dup = redis.opsForValue().get(DUP_COUNT);
-        body.put("duplicateSkipped", dup == null ? 0 : Long.parseLong(dup));
-        Long pendingCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM lab_outbox WHERE status = 'PENDING'", Long.class);
-        body.put("pendingOutboxCount", pendingCount == null ? 0 : pendingCount);
-        return body;
+        long duplicateSkipped = dup == null ? 0 : Long.parseLong(dup);
+        Long pendingCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM lab_outbox WHERE status = 'PENDING'", Long.class);
+        return OutboxStateResponse.builder()
+                .instancePort(instanceInfo.port())
+                .orders(orders)
+                .outboxes(outboxes)
+                .events(events)
+                .consumeLogs(consumeLogs)
+                .duplicateSkipped(duplicateSkipped)
+                .pendingOutboxCount(pendingCount == null ? 0 : pendingCount)
+                .build();
     }
 
-    public Map<String, Object> reset() {
+    public OperationResult reset() {
         jdbcTemplate.update("DELETE FROM lab_order_event");
         jdbcTemplate.update("DELETE FROM lab_consume_log");
         jdbcTemplate.update("DELETE FROM lab_outbox");
         jdbcTemplate.update("DELETE FROM lab_order");
         redis.delete(DUP_COUNT);
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("reset", true);
-        body.put("instancePort", instanceInfo.port());
-        return body;
+        return OperationResult.ok(instanceInfo.port());
     }
 
-    private Map<String, Object> readMap(String json) {
+    private static OrderView mapOrder(ResultSet rs) throws SQLException {
+        return OrderView.builder()
+                .id(rs.getLong("id"))
+                .bizId(rs.getString("biz_id"))
+                .amount(rs.getBigDecimal("amount"))
+                .status(rs.getString("status"))
+                .createdAt(toDateTime(rs.getTimestamp("created_at")))
+                .updatedAt(toDateTime(rs.getTimestamp("updated_at")))
+                .build();
+    }
+
+    private static LocalDateTime toDateTime(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toLocalDateTime();
+    }
+
+    private OutboxEvent readEvent(String json) {
         try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> map = objectMapper.readValue(json, Map.class);
-            return map;
+            return objectMapper.readValue(json, OutboxEvent.class);
         } catch (Exception e) {
             return null;
         }

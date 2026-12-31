@@ -1,8 +1,5 @@
 package cn.wfm.lab.service.cache;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
-
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -14,6 +11,14 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.cache.CacheDtos.CacheEvictResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemUpdateRequest;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemUpdateResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemsResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheStatsResponse;
+import cn.wfm.lab.service.cache.CacheDtos.HotKeyRequest;
+import cn.wfm.lab.service.cache.CacheDtos.HotKeyResponse;
 
 @RestController
 @RequestMapping("/api/cache")
@@ -33,44 +38,42 @@ public class CacheController {
     }
 
     @GetMapping("/items")
-    public Map<String, Object> items() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("items", itemCacheService.listItems());
-        body.put("instancePort", instanceInfo.port());
-        return body;
+    public CacheItemsResponse items() {
+        return CacheItemsResponse.builder()
+                .items(itemCacheService.listItems())
+                .instancePort(instanceInfo.port())
+                .build();
     }
 
     @GetMapping("/item/{id}")
-    public Map<String, Object> item(@PathVariable long id,
-                                    @RequestParam(defaultValue = "true") boolean useCache) {
+    public CacheItemResponse item(@PathVariable long id,
+                                  @RequestParam(defaultValue = "true") boolean useCache) {
         return itemCacheService.getItem(id, useCache);
     }
 
     @PutMapping("/item/{id}")
-    public Map<String, Object> updateItem(@PathVariable long id, @RequestBody Map<String, Object> request) {
+    public CacheItemUpdateResponse updateItem(@PathVariable long id, @RequestBody CacheItemUpdateRequest request) {
         return itemCacheService.updateItem(id, request);
     }
 
     @DeleteMapping("/item/{id}")
-    public Map<String, Object> evict(@PathVariable long id) {
+    public CacheEvictResponse evict(@PathVariable long id) {
         return itemCacheService.evict(id);
     }
 
     @GetMapping("/stats")
-    public Map<String, Object> stats() {
+    public CacheStatsResponse stats() {
         return itemCacheService.statsView();
     }
 
     @PostMapping("/stats/reset")
-    public Map<String, Object> resetStats() {
+    public CacheStatsResponse resetStats() {
         stats.reset();
-        Map<String, Object> body = new LinkedHashMap<>(itemCacheService.statsView());
-        body.put("reset", true);
-        return body;
+        return itemCacheService.statsView().withReset();
     }
 
     @PostMapping("/hot")
-    public Map<String, Object> hot(@RequestBody Map<String, Object> request) {
+    public HotKeyResponse hot(@RequestBody HotKeyRequest request) {
         return hotKeyService.hotDemo(request);
     }
 }

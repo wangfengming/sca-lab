@@ -1,7 +1,5 @@
 package cn.wfm.lab.service.cache;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.springframework.stereotype.Component;
@@ -41,15 +39,28 @@ public class CacheStats {
         invalidationReceived.incrementAndGet();
     }
 
-    public Map<String, Object> snapshot() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("l1Hit", l1Hit.get());
-        body.put("l2Hit", l2Hit.get());
-        body.put("dbHit", dbHit.get());
-        body.put("nullHit", nullHit.get());
-        body.put("invalidationPublish", invalidationPublish.get());
-        body.put("invalidationReceived", invalidationReceived.get());
-        return body;
+    public long l1Hit() {
+        return l1Hit.get();
+    }
+
+    public long l2Hit() {
+        return l2Hit.get();
+    }
+
+    public long dbHit() {
+        return dbHit.get();
+    }
+
+    public long nullHit() {
+        return nullHit.get();
+    }
+
+    public long invalidationPublish() {
+        return invalidationPublish.get();
+    }
+
+    public long invalidationReceived() {
+        return invalidationReceived.get();
     }
 
     public void reset() {
