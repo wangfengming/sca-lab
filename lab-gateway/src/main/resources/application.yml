@@ -1,0 +1,39 @@
+server:
+  port: ${SERVER_PORT:18000}
+spring:
+  application:
+    name: lab-gateway
+  cloud:
+    nacos:
+      server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        ip: ${LAB_HOST:127.0.0.1}
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 2000
+            response-timeout: 15s
+          routes:
+            - id: lab-service
+              uri: lb://lab-service
+              predicates:
+                - Path=/api/**
+            - id: lab-provider
+              uri: lb://lab-provider
+              predicates:
+                - Path=/provider/**
+              filters:
+                - StripPrefix=1
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowed-origin-patterns: "*"
+                allowed-methods: "*"
+                allowed-headers: "*"
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway

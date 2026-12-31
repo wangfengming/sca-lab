@@ -1,0 +1,82 @@
+server:
+  port: ${SERVER_PORT:18001}
+spring:
+  application:
+    name: lab-service
+  config:
+    import:
+      - optional:nacos:lab-service.properties?group=DEFAULT_GROUP&refreshEnabled=true
+  cloud:
+    nacos:
+      server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        ip: ${LAB_HOST:127.0.0.1}
+      config:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 5000
+    sentinel:
+      eager: true
+      transport:
+        port: 8719
+    stream:
+      function:
+        definition: labMqIn
+      bindings:
+        labMqIn-in-0:
+          destination: lab-mq-topic
+          group: lab-mq-consumer-group
+          content-type: text/plain
+          consumer:
+            concurrency: 1
+            max-attempts: 1
+        labMqOut-0:
+          destination: lab-mq-topic
+          content-type: text/plain
+      rocketmq:
+        binder:
+          name-server: ${ROCKETMQ_NAMESRV:127.0.0.1:9876}
+        bindings:
+          labMqOut-0:
+            producer:
+              group: lab-mq-producer-group
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:13306}/lab?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8&rewriteBatchedStatements=true
+    username: ${MYSQL_USER:lab}
+    password: ${MYSQL_PASSWORD:lab123}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 30
+      minimum-idle: 4
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:16379}
+      timeout: 3s
+feign:
+  sentinel:
+    enabled: true
+lab:
+  dynamic:
+    greeting: 你好，Spring Cloud Alibaba
+    l1-enabled: true
+    cache-ttl-seconds: 60
+  cache:
+    channel: lab:cache:invalidate
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,sentinel
+logging:
+  level:
+    cn.wfm.lab: INFO

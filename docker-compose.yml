@@ -1,0 +1,79 @@
+name: sca-lab
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: lab-mysql
+    ports:
+      - "13306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: lab123
+      MYSQL_DATABASE: lab
+      MYSQL_USER: lab
+      MYSQL_PASSWORD: lab123
+      TZ: Asia/Shanghai
+    volumes:
+      - lab-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-hlocalhost", "-plab123"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    container_name: lab-redis
+    ports:
+      - "16379:6379"
+    volumes:
+      - ./docker/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  nacos:
+    image: nacos/nacos-server:v3.0.2
+    container_name: lab-nacos
+    ports:
+      - "8848:8848"
+      - "9848:9848"
+      - "9849:9849"
+      - "18080:8080"
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: "false"
+      NACOS_AUTH_TOKEN: "c2NhLWxhYi1uYWNvcy1kZW1vLXNlY3JldC10b2tlbi0zMg=="
+      NACOS_AUTH_IDENTITY_KEY: labIdentity
+      NACOS_AUTH_IDENTITY_VALUE: labIdentityValue
+      JVM_XMS: 256m
+      JVM_XMX: 512m
+      JVM_XMN: 128m
+
+  rocketmq-namesrv:
+    image: apache/rocketmq:5.3.1
+    container_name: lab-rocketmq-namesrv
+    ports:
+      - "9876:9876"
+    command: sh mqnamesrv
+    environment:
+      JAVA_OPT_EXT: "-Xms256m -Xmx256m -Xmn128m"
+
+  rocketmq-broker:
+    image: apache/rocketmq:5.3.1
+    container_name: lab-rocketmq-broker
+    depends_on:
+      - rocketmq-namesrv
+    ports:
+      - "10911:10911"
+      - "10909:10909"
+    volumes:
+      - ./docker/rocketmq/broker.conf:/home/rocketmq/broker.conf:ro
+    command: sh mqbroker -n rocketmq-namesrv:9876 -c /home/rocketmq/broker.conf
+    environment:
+      JAVA_OPT_EXT: "-Xms512m -Xmx512m -Xmn256m"
+
+volumes:
+  lab-mysql-data:

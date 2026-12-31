@@ -1,0 +1,16 @@
+server:
+  port: ${SERVER_PORT:18002}
+spring:
+  application:
+    name: lab-provider
+  cloud:
+    nacos:
+      server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        ip: ${LAB_HOST:127.0.0.1}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
