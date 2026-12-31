@@ -3,7 +3,6 @@ package cn.wfm.lab.provider;
 import java.net.InetAddress;
 import java.time.Instant;
 import java.util.UUID;
-
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -29,8 +28,9 @@ public class ProviderController {
 
     /** 模拟耗时调用，ms 由调用方指定；fail=true 时抛错，用来观察 Feign 熔断/降级。 */
     @GetMapping("/work")
-    public ApiResponse<ProviderWork> work(@RequestParam(defaultValue = "0") long ms,
-                                          @RequestParam(defaultValue = "false") boolean fail) {
+    public ApiResponse<ProviderWork> work(
+            @RequestParam(defaultValue = "0") long ms,
+            @RequestParam(defaultValue = "false") boolean fail) {
         if (ms > 0) {
             try {
                 Thread.sleep(ms);
@@ -42,13 +42,14 @@ public class ProviderController {
             throw new IllegalStateException("provider 模拟业务异常");
         }
         ProviderInfo info = infoData();
-        return ApiResponse.ok(ProviderWork.builder()
-                .instanceId(info.instanceId())
-                .port(info.port())
-                .host(info.host())
-                .timestamp(info.timestamp())
-                .workedMs(ms)
-                .build());
+        return ApiResponse.ok(
+                ProviderWork.builder()
+                        .instanceId(info.instanceId())
+                        .port(info.port())
+                        .host(info.host())
+                        .timestamp(info.timestamp())
+                        .workedMs(ms)
+                        .build());
     }
 
     private ProviderInfo infoData() {

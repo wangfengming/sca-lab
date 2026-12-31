@@ -1,11 +1,19 @@
 package cn.wfm.lab.service.cache;
 
+import cn.wfm.lab.service.cache.CacheDtos.CacheEvictResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemUpdateRequest;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemUpdateResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheStatsResponse;
+import cn.wfm.lab.service.config.DynamicConfig;
+import cn.wfm.lab.service.config.InstanceInfo;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -13,22 +21,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
-
-import cn.wfm.lab.service.config.DynamicConfig;
-import cn.wfm.lab.service.config.InstanceInfo;
-import cn.wfm.lab.service.cache.CacheDtos.CacheEvictResponse;
-import cn.wfm.lab.service.cache.CacheDtos.CacheItemResponse;
-import cn.wfm.lab.service.cache.CacheDtos.CacheItemUpdateRequest;
-import cn.wfm.lab.service.cache.CacheDtos.CacheItemUpdateResponse;
-import cn.wfm.lab.service.cache.CacheDtos.CacheStatsResponse;
-
 /**
- * Cache-Aside + 多级缓存：
- * L1 本地 Caffeine（每实例一份，短 TTL）→ L2 Redis（共享，TTL + 随机抖动）→ MySQL。
- * 更新数据时：写库 → 删 L2 → 删本机 L1 → 通过 Redis Pub/Sub 通知其他实例删 L1。
+ * Cache-Aside + 多级缓存： L1 本地 Caffeine（每实例一份，短 TTL）→ L2 Redis（共享，TTL + 随机抖动）→ MySQL。 更新数据时：写库 → 删 L2
+ * → 删本机 L1 → 通过 Redis Pub/Sub 通知其他实例删 L1。
  */
 @Service
 public class ItemCacheService {
@@ -47,9 +42,14 @@ public class ItemCacheService {
     private final String channel;
     private final Cache<String, CachedItem> l1;
 
-    public ItemCacheService(JdbcTemplate jdbcTemplate, StringRedisTemplate redis, ObjectMapper objectMapper,
-                            DynamicConfig dynamicConfig, InstanceInfo instanceInfo, CacheStats stats,
-                            @Value("${lab.cache.channel}") String channel) {
+    public ItemCacheService(
+            JdbcTemplate jdbcTemplate,
+            StringRedisTemplate redis,
+            ObjectMapper objectMapper,
+            DynamicConfig dynamicConfig,
+            InstanceInfo instanceInfo,
+            CacheStats stats,
+            @Value("${lab.cache.channel}") String channel) {
         this.jdbcTemplate = jdbcTemplate;
         this.redis = redis;
         this.objectMapper = objectMapper;
@@ -57,21 +57,25 @@ public class ItemCacheService {
         this.instanceInfo = instanceInfo;
         this.stats = stats;
         this.channel = channel;
-        this.l1 = Caffeine.newBuilder()
-                .maximumSize(1000)
-                .expireAfterWrite(L1_TTL_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
-                .build();
+        this.l1 =
+                Caffeine.newBuilder()
+                        .maximumSize(1000)
+                        .expireAfterWrite(L1_TTL_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+                        .build();
     }
 
     public List<Item> listItems() {
-        return jdbcTemplate.query("SELECT id, name, price, stock, updated_at FROM lab_item ORDER BY id",
+        return jdbcTemplate.query(
+                "SELECT id, name, price, stock, updated_at FROM lab_item ORDER BY id",
                 (rs, rowNum) -> mapItem(rs));
     }
 
     public Item findItem(long id) {
-        List<Item> list = jdbcTemplate.query(
-                "SELECT id, name, price, stock, updated_at FROM lab_item WHERE id = ?",
-                (rs, rowNum) -> mapItem(rs), id);
+        List<Item> list =
+                jdbcTemplate.query(
+                        "SELECT id, name, price, stock, updated_at FROM lab_item WHERE id = ?",
+                        (rs, rowNum) -> mapItem(rs),
+                        id);
         return list.isEmpty() ? null : list.get(0);
     }
 
@@ -138,7 +142,10 @@ public class ItemCacheService {
         CachedItem cached = CachedItem.of(item);
         // 防雪崩：过期时间加 ±20% 随机抖动，避免大批 key 同时失效
         long jitterRange = Math.max(1, ttl / 5);
-        long ttlWithJitter = Math.max(1, ttl + ThreadLocalRandom.current().nextLong(-jitterRange, jitterRange + 1));
+        long ttlWithJitter =
+                Math.max(
+                        1,
+                        ttl + ThreadLocalRandom.current().nextLong(-jitterRange, jitterRange + 1));
         redis.opsForValue().set(key, writeJson(cached), Duration.ofSeconds(ttlWithJitter));
         if (l1Enabled) {
             l1.put(key, cached);
@@ -153,9 +160,13 @@ public class ItemCacheService {
         }
         BigDecimal price = request.price() == null ? BigDecimal.ZERO : request.price();
         int stock = request.stock() == null ? 0 : request.stock();
-        int updated = jdbcTemplate.update(
-                "UPDATE lab_item SET name = ?, price = ?, stock = ?, updated_at = NOW(3) WHERE id = ?",
-                name, price, stock, id);
+        int updated =
+                jdbcTemplate.update(
+                        "UPDATE lab_item SET name = ?, price = ?, stock = ?, updated_at = NOW(3) WHERE id = ?",
+                        name,
+                        price,
+                        stock,
+                        id);
         if (updated == 0) {
             throw new IllegalArgumentException("商品不存在: " + id);
         }
@@ -171,7 +182,11 @@ public class ItemCacheService {
 
     public CacheEvictResponse evict(long id) {
         invalidate(id);
-        return CacheEvictResponse.builder().evicted(true).id(id).instancePort(instanceInfo.port()).build();
+        return CacheEvictResponse.builder()
+                .evicted(true)
+                .id(id)
+                .instancePort(instanceInfo.port())
+                .build();
     }
 
     /** 写库后调用：删 L2 → 删本机 L1 → 广播让其他实例删 L1。 */
@@ -203,7 +218,8 @@ public class ItemCacheService {
                 .build();
     }
 
-    private CacheItemResponse view(long id, Item item, String source, long start, boolean l1Enabled) {
+    private CacheItemResponse view(
+            long id, Item item, String source, long start, boolean l1Enabled) {
         return CacheItemResponse.builder()
                 .id(id)
                 .item(item)

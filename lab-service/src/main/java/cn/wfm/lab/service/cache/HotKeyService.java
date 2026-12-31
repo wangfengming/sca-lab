@@ -1,5 +1,12 @@
 package cn.wfm.lab.service.cache;
 
+import cn.wfm.lab.service.cache.CacheDtos.HotKeyRequest;
+import cn.wfm.lab.service.cache.CacheDtos.HotKeyResponse;
+import cn.wfm.lab.service.cache.CacheDtos.HotKeyResultItem;
+import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.lock.RedisLockHelper;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -12,26 +19,17 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-
-import cn.wfm.lab.service.config.InstanceInfo;
-import cn.wfm.lab.service.lock.RedisLockHelper;
-import cn.wfm.lab.service.cache.CacheDtos.HotKeyRequest;
-import cn.wfm.lab.service.cache.CacheDtos.HotKeyResponse;
-import cn.wfm.lab.service.cache.CacheDtos.HotKeyResultItem;
-import jakarta.annotation.PreDestroy;
-
 /**
  * 缓存击穿（热点 key 失效瞬间大量请求打到 DB）的三种处理对比：
+ *
  * <ul>
- *   <li>naive：普通 cache-aside，没有互斥——N 个线程全部回源；</li>
- *   <li>mutex：SET NX 互斥重建——1 个线程查库，其余线程等锁后读缓存；</li>
- *   <li>logical：逻辑过期 + 异步重建——所有请求先拿旧值，后台只有 1 个线程重建。</li>
+ *   <li>naive：普通 cache-aside，没有互斥——N 个线程全部回源；
+ *   <li>mutex：SET NX 互斥重建——1 个线程查库，其余线程等锁后读缓存；
+ *   <li>logical：逻辑过期 + 异步重建——所有请求先拿旧值，后台只有 1 个线程重建。
  * </ul>
  */
 @Service
@@ -45,14 +43,20 @@ public class HotKeyService {
     private final ObjectMapper objectMapper;
     private final RedisLockHelper lockHelper;
     private final InstanceInfo instanceInfo;
-    private final ExecutorService rebuildPool = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "hot-key-rebuild");
-        t.setDaemon(true);
-        return t;
-    });
+    private final ExecutorService rebuildPool =
+            Executors.newCachedThreadPool(
+                    r -> {
+                        Thread t = new Thread(r, "hot-key-rebuild");
+                        t.setDaemon(true);
+                        return t;
+                    });
 
-    public HotKeyService(JdbcTemplate jdbcTemplate, StringRedisTemplate redis, ObjectMapper objectMapper,
-                         RedisLockHelper lockHelper, InstanceInfo instanceInfo) {
+    public HotKeyService(
+            JdbcTemplate jdbcTemplate,
+            StringRedisTemplate redis,
+            ObjectMapper objectMapper,
+            RedisLockHelper lockHelper,
+            InstanceInfo instanceInfo) {
         this.jdbcTemplate = jdbcTemplate;
         this.redis = redis;
         this.objectMapper = objectMapper;
@@ -78,40 +82,55 @@ public class HotKeyService {
 
         if ("logical".equals(strategy)) {
             // 预热成“已逻辑过期”的旧值：模拟刚好在过期瞬间涌入大量请求
-            String stale = writeJson(LogicalValue.builder()
-                    .item(exists)
-                    .expireAt(System.currentTimeMillis() - 1000)
-                    .build());
+            String stale =
+                    writeJson(
+                            LogicalValue.builder()
+                                    .item(exists)
+                                    .expireAt(System.currentTimeMillis() - 1000)
+                                    .build());
             redis.opsForValue().set(logicalKey, stale, Duration.ofSeconds(300));
         }
 
         AtomicInteger rebuilds = new AtomicInteger();
         AtomicInteger staleReturns = new AtomicInteger();
-        ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
-            Thread t = new Thread(r, "hot-demo-worker");
-            t.setDaemon(true);
-            return t;
-        });
+        ExecutorService pool =
+                Executors.newFixedThreadPool(
+                        threads,
+                        r -> {
+                            Thread t = new Thread(r, "hot-demo-worker");
+                            t.setDaemon(true);
+                            return t;
+                        });
         CountDownLatch ready = new CountDownLatch(threads);
         CountDownLatch go = new CountDownLatch(1);
         List<Future<HotKeyResultItem>> futures = new ArrayList<>();
         long start = System.currentTimeMillis();
         try {
             for (int i = 0; i < threads; i++) {
-                futures.add(pool.submit(() -> {
-                    ready.countDown();
-                    go.await();
-                    long t0 = System.currentTimeMillis();
-                    String source = switch (strategy) {
-                        case "naive" -> naiveGet(itemId, dbDelayMs, rebuilds);
-                        case "logical" -> logicalGet(itemId, dbDelayMs, logicalTtlMs, rebuilds, staleReturns);
-                        default -> mutexGet(itemId, dbDelayMs, rebuilds);
-                    };
-                    return HotKeyResultItem.builder()
-                            .source(source)
-                            .elapsedMs(System.currentTimeMillis() - t0)
-                            .build();
-                }));
+                futures.add(
+                        pool.submit(
+                                () -> {
+                                    ready.countDown();
+                                    go.await();
+                                    long t0 = System.currentTimeMillis();
+                                    String source =
+                                            switch (strategy) {
+                                                case "naive" ->
+                                                        naiveGet(itemId, dbDelayMs, rebuilds);
+                                                case "logical" ->
+                                                        logicalGet(
+                                                                itemId,
+                                                                dbDelayMs,
+                                                                logicalTtlMs,
+                                                                rebuilds,
+                                                                staleReturns);
+                                                default -> mutexGet(itemId, dbDelayMs, rebuilds);
+                                            };
+                                    return HotKeyResultItem.builder()
+                                            .source(source)
+                                            .elapsedMs(System.currentTimeMillis() - t0)
+                                            .build();
+                                }));
             }
             ready.await(5, TimeUnit.SECONDS);
             go.countDown();
@@ -189,7 +208,8 @@ public class HotKeyService {
                 return "CACHE_HIT";
             }
             String token = UUID.randomUUID().toString();
-            if (lockHelper.tryLock(lockKey, token, Duration.ofMillis(Math.max(3000, dbDelayMs * 3)))) {
+            if (lockHelper.tryLock(
+                    lockKey, token, Duration.ofMillis(Math.max(3000, dbDelayMs * 3)))) {
                 try {
                     json = redis.opsForValue().get(key);
                     if (json != null) {
@@ -210,8 +230,12 @@ public class HotKeyService {
     }
 
     /** 逻辑过期：返回旧值（可能过期）不阻塞；抢到重建锁的唯一线程异步刷新缓存。 */
-    private String logicalGet(long id, long dbDelayMs, long logicalTtlMs, AtomicInteger rebuilds,
-                              AtomicInteger staleReturns) {
+    private String logicalGet(
+            long id,
+            long dbDelayMs,
+            long logicalTtlMs,
+            AtomicInteger rebuilds,
+            AtomicInteger staleReturns) {
         String key = LOGICAL_PREFIX + id;
         String lockKey = "lab:hot:logical:lock:" + id;
         long deadline = System.currentTimeMillis() + 8000;
@@ -227,12 +251,17 @@ public class HotKeyService {
                             sleep(dbDelayMs);
                             Item fresh = findItem(id);
                             if (fresh != null) {
-                                redis.opsForValue().set(key,
-                                        writeJson(LogicalValue.builder()
-                                                .item(fresh)
-                                                .expireAt(System.currentTimeMillis() + logicalTtlMs)
-                                                .build()),
-                                        Duration.ofSeconds(300));
+                                redis.opsForValue()
+                                        .set(
+                                                key,
+                                                writeJson(
+                                                        LogicalValue.builder()
+                                                                .item(fresh)
+                                                                .expireAt(
+                                                                        System.currentTimeMillis()
+                                                                                + logicalTtlMs)
+                                                                .build()),
+                                                Duration.ofSeconds(300));
                             }
                         }
                         return "COLD_REBUILD";
@@ -251,22 +280,29 @@ public class HotKeyService {
             String token = UUID.randomUUID().toString();
             if (lockHelper.tryLock(lockKey, token, Duration.ofSeconds(5))) {
                 rebuilds.incrementAndGet();
-                rebuildPool.submit(() -> {
-                    try {
-                        sleep(dbDelayMs);
-                        Item fresh = findItem(id);
-                        if (fresh != null) {
-                            redis.opsForValue().set(key,
-                                    writeJson(LogicalValue.builder()
-                                            .item(fresh)
-                                            .expireAt(System.currentTimeMillis() + logicalTtlMs)
-                                            .build()),
-                                    Duration.ofSeconds(300));
-                        }
-                    } finally {
-                        lockHelper.unlock(lockKey, token);
-                    }
-                });
+                rebuildPool.submit(
+                        () -> {
+                            try {
+                                sleep(dbDelayMs);
+                                Item fresh = findItem(id);
+                                if (fresh != null) {
+                                    redis.opsForValue()
+                                            .set(
+                                                    key,
+                                                    writeJson(
+                                                            LogicalValue.builder()
+                                                                    .item(fresh)
+                                                                    .expireAt(
+                                                                            System
+                                                                                            .currentTimeMillis()
+                                                                                    + logicalTtlMs)
+                                                                    .build()),
+                                                    Duration.ofSeconds(300));
+                                }
+                            } finally {
+                                lockHelper.unlock(lockKey, token);
+                            }
+                        });
             }
             return "STALE";
         }
@@ -295,15 +331,18 @@ public class HotKeyService {
     }
 
     private Item findItem(long id) {
-        List<Item> list = jdbcTemplate.query(
-                "SELECT id, name, price, stock, updated_at FROM lab_item WHERE id = ?",
-                (rs, rowNum) -> Item.builder()
-                        .id(rs.getLong("id"))
-                        .name(rs.getString("name"))
-                        .price(rs.getBigDecimal("price"))
-                        .stock(rs.getInt("stock"))
-                        .updatedAt(rs.getTimestamp("updated_at").toLocalDateTime())
-                        .build(), id);
+        List<Item> list =
+                jdbcTemplate.query(
+                        "SELECT id, name, price, stock, updated_at FROM lab_item WHERE id = ?",
+                        (rs, rowNum) ->
+                                Item.builder()
+                                        .id(rs.getLong("id"))
+                                        .name(rs.getString("name"))
+                                        .price(rs.getBigDecimal("price"))
+                                        .stock(rs.getInt("stock"))
+                                        .updatedAt(rs.getTimestamp("updated_at").toLocalDateTime())
+                                        .build(),
+                        id);
         return list.isEmpty() ? null : list.get(0);
     }
 

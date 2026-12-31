@@ -1,21 +1,21 @@
-import type { ReactNode } from 'react';
+import type { ReactNode } from "react";
 
 export type IconName =
-  | 'overview'
-  | 'config'
-  | 'discovery'
-  | 'sentinel'
-  | 'cache'
-  | 'lock'
-  | 'delay'
-  | 'outbox'
-  | 'mq'
-  | 'index'
-  | 'refresh'
-  | 'play'
-  | 'trash'
-  | 'plus'
-  | 'bolt';
+  | "overview"
+  | "config"
+  | "discovery"
+  | "sentinel"
+  | "cache"
+  | "lock"
+  | "delay"
+  | "outbox"
+  | "mq"
+  | "index"
+  | "refresh"
+  | "play"
+  | "trash"
+  | "plus"
+  | "bolt";
 
 const paths: Record<IconName, ReactNode> = {
   overview: (

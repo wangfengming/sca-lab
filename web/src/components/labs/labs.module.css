@@ -164,7 +164,9 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transition: border-color 0.15s, background 0.15s;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
 }
 .labCard:hover {
   border-color: var(--accent);
@@ -228,7 +230,9 @@
   border-radius: var(--radius);
   padding: 9px 11px;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
 }
 .caseItem:hover {
   border-color: var(--line-strong);

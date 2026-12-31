@@ -1,15 +1,15 @@
-import { useRef, useState } from 'react';
-import { api } from '../../api/http';
-import { toast } from '../../stores/toast';
-import { formatTime } from '../../utils/format';
-import { usePolling } from '../../utils/usePolling';
-import { Button } from '../common/Button';
-import { Callout } from '../common/Callout';
-import { Card } from '../common/Card';
-import { DataTable, type Column } from '../common/DataTable';
-import { Tag } from '../common/Tag';
-import ui from '../common/ui.module.css';
-import styles from './labs.module.css';
+import { useRef, useState } from "react";
+import { api } from "../../api/http";
+import { toast } from "../../stores/toast";
+import { formatTime } from "../../utils/format";
+import { usePolling } from "../../utils/usePolling";
+import { Button } from "../common/Button";
+import { Callout } from "../common/Callout";
+import { Card } from "../common/Card";
+import { DataTable, type Column } from "../common/DataTable";
+import { Tag } from "../common/Tag";
+import ui from "../common/ui.module.css";
+import styles from "./labs.module.css";
 
 interface ConfigResp {
   instancePort: number;
@@ -42,18 +42,18 @@ interface Observation {
 export function ConfigPanel() {
   const [data, setData] = useState<ConfigResp | null>(null);
   const [history, setHistory] = useState<Observation[]>([]);
-  const [greeting, setGreeting] = useState('你好，Spring Cloud Alibaba');
+  const [greeting, setGreeting] = useState("你好，Spring Cloud Alibaba");
   const [l1Enabled, setL1Enabled] = useState(true);
-  const [ttl, setTtl] = useState('60');
+  const [ttl, setTtl] = useState("60");
   const [publishing, setPublishing] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState("");
   const inited = useRef(false);
 
   const fetchCurrent = async () => {
     try {
-      const resp = await api.get<ConfigResp>('/api/config/current');
+      const resp = await api.get<ConfigResp>("/api/config/current");
       setData(resp);
-      setError('');
+      setError("");
       if (!inited.current) {
         inited.current = true;
         setGreeting(resp.config.greeting);
@@ -61,11 +61,11 @@ export function ConfigPanel() {
         setTtl(String(resp.config.cacheTtlSeconds));
       }
       const obs: Observation = {
-        key: String(Date.now()) + '-' + resp.instancePort,
+        key: String(Date.now()) + "-" + resp.instancePort,
         at: formatTime(Date.now()),
         port: resp.instancePort,
         greeting: resp.config.greeting,
-        l1: resp.config.l1Enabled ? '开' : '关',
+        l1: resp.config.l1Enabled ? "开" : "关",
         ttl: resp.config.cacheTtlSeconds,
         refreshCount: resp.refresh.count,
       };
@@ -93,13 +93,13 @@ export function ConfigPanel() {
   const publish = async () => {
     const ttlNum = Number(ttl);
     if (!Number.isFinite(ttlNum) || ttlNum < 5 || ttlNum > 3600) {
-      toast.error('cacheTtlSeconds 需在 5 ~ 3600 之间');
+      toast.error("cacheTtlSeconds 需在 5 ~ 3600 之间");
       return;
     }
     setPublishing(true);
     try {
-      await api.post('/api/config/publish', { greeting, l1Enabled, cacheTtlSeconds: ttlNum });
-      toast.success('已写入 Nacos，等待各实例收到推送并刷新 @RefreshScope Bean');
+      await api.post("/api/config/publish", { greeting, l1Enabled, cacheTtlSeconds: ttlNum });
+      toast.success("已写入 Nacos，等待各实例收到推送并刷新 @RefreshScope Bean");
       await fetchCurrent();
       setTimeout(() => void fetchCurrent(), 1000);
     } catch (e) {
@@ -110,20 +110,20 @@ export function ConfigPanel() {
   };
 
   const columns: Column<Observation>[] = [
-    { key: 'at', title: '观察时间', render: (row) => <span className={ui.mono}>{row.at}</span> },
+    { key: "at", title: "观察时间", render: (row) => <span className={ui.mono}>{row.at}</span> },
     {
-      key: 'port',
-      title: '响应实例',
+      key: "port",
+      title: "响应实例",
       render: (row) => (
-        <Tag tone={row.port === 18001 ? 'accent' : 'ok'} dot>
+        <Tag tone={row.port === 18001 ? "accent" : "ok"} dot>
           {row.port}
         </Tag>
       ),
     },
-    { key: 'greeting', title: 'greeting', render: (row) => row.greeting },
-    { key: 'l1', title: 'L1 缓存', render: (row) => row.l1 },
-    { key: 'ttl', title: 'TTL(s)', render: (row) => row.ttl },
-    { key: 'refreshCount', title: '实例刷新次数', render: (row) => row.refreshCount },
+    { key: "greeting", title: "greeting", render: (row) => row.greeting },
+    { key: "l1", title: "L1 缓存", render: (row) => row.l1 },
+    { key: "ttl", title: "TTL(s)", render: (row) => row.ttl },
+    { key: "refreshCount", title: "实例刷新次数", render: (row) => row.refreshCount },
   ];
 
   return (
@@ -131,15 +131,20 @@ export function ConfigPanel() {
       <Callout title="原理：">
         Nacos 配置中心保存 <code>lab-service.properties</code>（DEFAULT_GROUP）。lab-service 通过
         <code> spring.config.import=nacos:...</code> 拉取并监听这份配置；任何实例或控制台改动后，Nacos 推送变更 → Spring
-        Cloud 发布 RefreshEvent → <code>@RefreshScope</code> 标记的 DynamicConfig Bean 被销毁，下次访问按新配置重建，无需重启。
+        Cloud 发布 RefreshEvent → <code>@RefreshScope</code> 标记的 DynamicConfig Bean
+        被销毁，下次访问按新配置重建，无需重启。
       </Callout>
 
-      {error && <Callout tone="warn" title="请求失败：">{error}</Callout>}
+      {error && (
+        <Callout tone="warn" title="请求失败：">
+          {error}
+        </Callout>
+      )}
 
       <div className={styles.split}>
         <Card title="发布配置到 Nacos" subtitle="写入的是 properties 文本，三行对应 DynamicConfig 的三个 @Value">
           <div className={styles.formGrid}>
-            <div className={ui.field} style={{ gridColumn: 'span 2' }}>
+            <div className={ui.field} style={{ gridColumn: "span 2" }}>
               <label className={ui.label} htmlFor="cfg-greeting">
                 lab.dynamic.greeting
               </label>
@@ -167,23 +172,24 @@ export function ConfigPanel() {
               <span className={ui.label}>lab.dynamic.l1-enabled</span>
               <label className={ui.check} style={{ height: 34 }}>
                 <input type="checkbox" checked={l1Enabled} onChange={(e) => setL1Enabled(e.target.checked)} />
-                {l1Enabled ? '启用本地 L1 缓存' : '关闭本地 L1 缓存（只看 Redis L2）'}
+                {l1Enabled ? "启用本地 L1 缓存" : "关闭本地 L1 缓存（只看 Redis L2）"}
               </label>
             </div>
           </div>
 
           <div className={ui.row} style={{ marginTop: 12 }}>
             <Button variant="primary" onClick={() => void publish()} disabled={publishing}>
-              {publishing ? '发布中…' : '发布并观察热更新'}
+              {publishing ? "发布中…" : "发布并观察热更新"}
             </Button>
-            <span className={ui.small + ' ' + ui.muted}>
-              {data ? 'dataId=' + data.dataId + ' · group=' + data.group : ''}
+            <span className={ui.small + " " + ui.muted}>
+              {data ? "dataId=" + data.dataId + " · group=" + data.group : ""}
             </span>
           </div>
 
           <div style={{ height: 12 }} />
           <Callout tone="warn" title="联动实验：">
-            把 <code>l1-enabled</code> 关掉并发布后，去「多级缓存与热点 Key」页面查询同一个商品，会看到 source 不再出现 L1；再打开后重新微调，观察两个实例的 Refresh 次数变化。
+            把 <code>l1-enabled</code> 关掉并发布后，去「多级缓存与热点 Key」页面查询同一个商品，会看到 source 不再出现
+            L1；再打开后重新微调，观察两个实例的 Refresh 次数变化。
           </Callout>
         </Card>
 
@@ -202,7 +208,7 @@ export function ConfigPanel() {
                 <div className={ui.stat}>
                   <div className={ui.statLabel}>l1Enabled / ttl</div>
                   <div style={{ fontSize: 16, fontWeight: 600, marginTop: 4 }}>
-                    {data.config.l1Enabled ? 'true' : 'false'} / {data.config.cacheTtlSeconds}s
+                    {data.config.l1Enabled ? "true" : "false"} / {data.config.cacheTtlSeconds}s
                   </div>
                 </div>
                 <div className={ui.stat}>
@@ -229,7 +235,7 @@ export function ConfigPanel() {
               <div className={ui.label} style={{ marginBottom: 4 }}>
                 Nacos 中的 rawContent
               </div>
-              <pre className={ui.codeBlock}>{data.rawContent || '(空)'}</pre>
+              <pre className={ui.codeBlock}>{data.rawContent || "(空)"}</pre>
             </>
           ) : (
             <div className={ui.empty}>加载中…</div>
@@ -237,7 +243,10 @@ export function ConfigPanel() {
         </Card>
       </div>
 
-      <Card title="实例观察历史" subtitle="网关轮询两个 lab-service 实例，历史里会交替看到 18001 / 18004；发布后两个实例的刷新次数会依次 +1">
+      <Card
+        title="实例观察历史"
+        subtitle="网关轮询两个 lab-service 实例，历史里会交替看到 18001 / 18004；发布后两个实例的刷新次数会依次 +1"
+      >
         <div className={styles.history}>
           <DataTable columns={columns} rows={history} rowKey={(row) => row.key} empty="等待轮询结果" />
         </div>

@@ -1,12 +1,11 @@
 package cn.wfm.lab.service.lock;
 
+import cn.wfm.lab.service.lock.LockDtos.LockDemoRequest;
+import cn.wfm.lab.service.lock.LockDtos.LockDemoResponse;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import cn.wfm.lab.service.lock.LockDtos.LockDemoRequest;
-import cn.wfm.lab.service.lock.LockDtos.LockDemoResponse;
 
 @RestController
 @RequestMapping("/api/lock")

@@ -1,7 +1,6 @@
 package cn.wfm.lab.service.startup;
 
 import java.math.BigDecimal;
-
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.annotation.Order;
@@ -22,10 +21,15 @@ public class ItemSeedService implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         for (int i = 1; i <= 20; i++) {
-            jdbcTemplate.update("""
+            jdbcTemplate.update(
+                    """
                     INSERT IGNORE INTO lab_item(id, name, price, stock, updated_at)
                     VALUES (?, ?, ?, ?, NOW(3))
-                    """, i, "实验商品-" + i, new BigDecimal("9.90").multiply(BigDecimal.valueOf(i)), 100 + i);
+                    """,
+                    i,
+                    "实验商品-" + i,
+                    new BigDecimal("9.90").multiply(BigDecimal.valueOf(i)),
+                    100 + i);
         }
         jdbcTemplate.update("INSERT IGNORE INTO lab_counter(name, value) VALUES ('lock-demo', 0)");
     }

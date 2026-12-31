@@ -1,12 +1,11 @@
 package cn.wfm.lab.service.configcenter;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
-
 import com.alibaba.cloud.nacos.NacosConfigManager;
 import com.alibaba.nacos.api.config.ConfigService;
 import com.alibaba.nacos.api.exception.NacosException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
 
 /** 通过 Nacos ConfigService 读写 lab-service.properties，用来演示配置中心读写与热更新。 */
 @Service
@@ -15,7 +14,8 @@ public class ConfigCenterService {
     public static final String DATA_ID = "lab-service.properties";
     public static final String GROUP = "DEFAULT_GROUP";
 
-    public static final String DEFAULTS = """
+    public static final String DEFAULTS =
+            """
             lab.dynamic.greeting=你好，Spring Cloud Alibaba
             lab.dynamic.l1-enabled=true
             lab.dynamic.cache-ttl-seconds=60

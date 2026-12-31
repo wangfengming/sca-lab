@@ -1,5 +1,12 @@
 package cn.wfm.lab.service.sentinel;
 
+import cn.wfm.lab.service.config.ApiResponse;
+import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.sentinel.SentinelDtos.DegradeRuleRequest;
+import cn.wfm.lab.service.sentinel.SentinelDtos.FlowRuleRequest;
+import cn.wfm.lab.service.sentinel.SentinelDtos.HelloResponse;
+import cn.wfm.lab.service.sentinel.SentinelDtos.RulesResponse;
+import cn.wfm.lab.service.sentinel.SentinelDtos.SlowResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -10,14 +17,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import cn.wfm.lab.service.config.ApiResponse;
-import cn.wfm.lab.service.config.InstanceInfo;
-import cn.wfm.lab.service.sentinel.SentinelDtos.DegradeRuleRequest;
-import cn.wfm.lab.service.sentinel.SentinelDtos.FlowRuleRequest;
-import cn.wfm.lab.service.sentinel.SentinelDtos.HelloResponse;
-import cn.wfm.lab.service.sentinel.SentinelDtos.RulesResponse;
-import cn.wfm.lab.service.sentinel.SentinelDtos.SlowResponse;
-
 @RestController
 @RequestMapping("/api/sentinel")
 public class SentinelLabController {
@@ -26,20 +25,25 @@ public class SentinelLabController {
     private final SentinelRuleService ruleService;
     private final InstanceInfo instanceInfo;
 
-    public SentinelLabController(SentinelDemoService demoService, SentinelRuleService ruleService, InstanceInfo instanceInfo) {
+    public SentinelLabController(
+            SentinelDemoService demoService,
+            SentinelRuleService ruleService,
+            InstanceInfo instanceInfo) {
         this.demoService = demoService;
         this.ruleService = ruleService;
         this.instanceInfo = instanceInfo;
     }
 
     @GetMapping("/hello")
-    public ResponseEntity<ApiResponse<HelloResponse>> hello(@RequestParam(defaultValue = "0") long slowMs) {
+    public ResponseEntity<ApiResponse<HelloResponse>> hello(
+            @RequestParam(defaultValue = "0") long slowMs) {
         HelloResponse result = demoService.hello(slowMs);
         return wrap(result, Boolean.TRUE.equals(result.blocked()), result.message());
     }
 
     @GetMapping("/slow")
-    public ResponseEntity<ApiResponse<SlowResponse>> slow(@RequestParam(defaultValue = "300") long slowMs) {
+    public ResponseEntity<ApiResponse<SlowResponse>> slow(
+            @RequestParam(defaultValue = "300") long slowMs) {
         SlowResponse result = demoService.slow(slowMs);
         return wrap(result, Boolean.TRUE.equals(result.blocked()), result.message());
     }
@@ -61,7 +65,9 @@ public class SentinelLabController {
 
     @PostMapping("/rules/degrade")
     public RulesResponse degrade(@RequestBody DegradeRuleRequest request) {
-        return ruleService.applyDegradeRule(request.rtMs(), request.timeWindowSeconds(), request.minRequestAmount())
+        return ruleService
+                .applyDegradeRule(
+                        request.rtMs(), request.timeWindowSeconds(), request.minRequestAmount())
                 .withInstancePort(instanceInfo.port());
     }
 

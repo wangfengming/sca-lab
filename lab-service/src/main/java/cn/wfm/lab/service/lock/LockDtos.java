@@ -5,12 +5,11 @@ import lombok.Builder;
 /** lock 域的请求 DTO 与响应 VO。 */
 public final class LockDtos {
 
-    private LockDtos() {
-    }
+    private LockDtos() {}
 
     @Builder
-    public record LockDemoRequest(String mode, Integer threads, Integer incrementsPerThread, Long workMs,
-                                  Long leaseMs) {
+    public record LockDemoRequest(
+            String mode, Integer threads, Integer incrementsPerThread, Long workMs, Long leaseMs) {
         public LockDemoRequest {
             if (mode == null || mode.isBlank()) {
                 mode = "redis";
@@ -31,8 +30,16 @@ public final class LockDtos {
     }
 
     @Builder
-    public record LockDemoResponse(String mode, int threads, int incrementsPerThread, long expected, long actual,
-                                   long lostUpdates, long workMs, long leaseMs, long elapsedMs, int errors,
-                                   int instancePort) {
-    }
+    public record LockDemoResponse(
+            String mode,
+            int threads,
+            int incrementsPerThread,
+            long expected,
+            long actual,
+            long lostUpdates,
+            long workMs,
+            long leaseMs,
+            long elapsedMs,
+            int errors,
+            int instancePort) {}
 }

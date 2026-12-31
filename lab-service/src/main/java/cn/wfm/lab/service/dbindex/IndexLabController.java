@@ -1,17 +1,16 @@
 package cn.wfm.lab.service.dbindex;
 
+import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.dbindex.IndexDtos.IndexCaseView;
+import cn.wfm.lab.service.dbindex.IndexDtos.IndexCasesResponse;
+import cn.wfm.lab.service.dbindex.IndexDtos.IndexExplainRequest;
+import cn.wfm.lab.service.dbindex.IndexDtos.IndexExplainResponse;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import cn.wfm.lab.service.config.InstanceInfo;
-import cn.wfm.lab.service.dbindex.IndexDtos.IndexCasesResponse;
-import cn.wfm.lab.service.dbindex.IndexDtos.IndexCaseView;
-import cn.wfm.lab.service.dbindex.IndexDtos.IndexExplainRequest;
-import cn.wfm.lab.service.dbindex.IndexDtos.IndexExplainResponse;
 
 @RestController
 @RequestMapping("/api/db/index")

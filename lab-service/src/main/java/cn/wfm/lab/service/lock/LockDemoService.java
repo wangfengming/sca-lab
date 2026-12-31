@@ -1,5 +1,8 @@
 package cn.wfm.lab.service.lock;
 
+import cn.wfm.lab.service.config.InstanceInfo;
+import cn.wfm.lab.service.lock.LockDtos.LockDemoRequest;
+import cn.wfm.lab.service.lock.LockDtos.LockDemoResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,19 +13,15 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import cn.wfm.lab.service.config.InstanceInfo;
-import cn.wfm.lab.service.lock.LockDtos.LockDemoRequest;
-import cn.wfm.lab.service.lock.LockDtos.LockDemoResponse;
-
 /**
  * 并发自增实验：同一份「读-改-写」代码，不加锁会丢更新；加 Redis 分布式锁后结果准确。
+ *
  * <ul>
- *   <li>none：读 value → sleep → 写回，多线程交错导致丢失更新；</li>
- *   <li>redis：SET NX PX 抢锁 → 读改写 → Lua 比较 token 后释放。</li>
+ *   <li>none：读 value → sleep → 写回，多线程交错导致丢失更新；
+ *   <li>redis：SET NX PX 抢锁 → 读改写 → Lua 比较 token 后释放。
  * </ul>
  */
 @Service
@@ -35,7 +34,8 @@ public class LockDemoService {
     private final RedisLockHelper lockHelper;
     private final InstanceInfo instanceInfo;
 
-    public LockDemoService(JdbcTemplate jdbcTemplate, RedisLockHelper lockHelper, InstanceInfo instanceInfo) {
+    public LockDemoService(
+            JdbcTemplate jdbcTemplate, RedisLockHelper lockHelper, InstanceInfo instanceInfo) {
         this.jdbcTemplate = jdbcTemplate;
         this.lockHelper = lockHelper;
         this.instanceInfo = instanceInfo;
@@ -55,18 +55,24 @@ public class LockDemoService {
         }
         long expected = (long) threads * incrementsPerThread;
         if ("redis".equals(mode) && expected * workMs > 30_000) {
-            throw new IllegalArgumentException("Redis 锁模式是串行执行，预计总耗时约 " + (expected * workMs)
-                    + "ms，超过 30s 上限；请减小线程数 / 每线程次数 / workMs");
+            throw new IllegalArgumentException(
+                    "Redis 锁模式是串行执行，预计总耗时约 "
+                            + (expected * workMs)
+                            + "ms，超过 30s 上限；请减小线程数 / 每线程次数 / workMs");
         }
 
-        jdbcTemplate.update("INSERT IGNORE INTO lab_counter(name, value) VALUES (?, 0)", COUNTER_NAME);
+        jdbcTemplate.update(
+                "INSERT IGNORE INTO lab_counter(name, value) VALUES (?, 0)", COUNTER_NAME);
         jdbcTemplate.update("UPDATE lab_counter SET value = 0 WHERE name = ?", COUNTER_NAME);
 
-        ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
-            Thread t = new Thread(r, "lock-demo-worker");
-            t.setDaemon(true);
-            return t;
-        });
+        ExecutorService pool =
+                Executors.newFixedThreadPool(
+                        threads,
+                        r -> {
+                            Thread t = new Thread(r, "lock-demo-worker");
+                            t.setDaemon(true);
+                            return t;
+                        });
         CountDownLatch ready = new CountDownLatch(threads);
         CountDownLatch go = new CountDownLatch(1);
         AtomicInteger errors = new AtomicInteger();
@@ -74,21 +80,23 @@ public class LockDemoService {
         long start = System.currentTimeMillis();
         try {
             for (int t = 0; t < threads; t++) {
-                futures.add(pool.submit(() -> {
-                    try {
-                        ready.countDown();
-                        go.await();
-                        for (int i = 0; i < incrementsPerThread; i++) {
-                            if ("none".equals(mode)) {
-                                incrementWithoutLock(workMs);
-                            } else {
-                                incrementWithRedisLock(workMs, leaseMs);
-                            }
-                        }
-                    } catch (Exception e) {
-                        errors.incrementAndGet();
-                    }
-                }));
+                futures.add(
+                        pool.submit(
+                                () -> {
+                                    try {
+                                        ready.countDown();
+                                        go.await();
+                                        for (int i = 0; i < incrementsPerThread; i++) {
+                                            if ("none".equals(mode)) {
+                                                incrementWithoutLock(workMs);
+                                            } else {
+                                                incrementWithRedisLock(workMs, leaseMs);
+                                            }
+                                        }
+                                    } catch (Exception e) {
+                                        errors.incrementAndGet();
+                                    }
+                                }));
             }
             ready.await(5, TimeUnit.SECONDS);
             go.countDown();
@@ -101,7 +109,9 @@ public class LockDemoService {
             pool.shutdownNow();
         }
 
-        Long actual = jdbcTemplate.queryForObject("SELECT value FROM lab_counter WHERE name = ?", Long.class, COUNTER_NAME);
+        Long actual =
+                jdbcTemplate.queryForObject(
+                        "SELECT value FROM lab_counter WHERE name = ?", Long.class, COUNTER_NAME);
         long actualValue = actual == null ? 0 : actual;
         return LockDemoResponse.builder()
                 .mode(mode)
@@ -119,9 +129,14 @@ public class LockDemoService {
     }
 
     private void incrementWithoutLock(long workMs) throws InterruptedException {
-        Long value = jdbcTemplate.queryForObject("SELECT value FROM lab_counter WHERE name = ?", Long.class, COUNTER_NAME);
+        Long value =
+                jdbcTemplate.queryForObject(
+                        "SELECT value FROM lab_counter WHERE name = ?", Long.class, COUNTER_NAME);
         sleep(workMs);
-        jdbcTemplate.update("UPDATE lab_counter SET value = ? WHERE name = ?", (value == null ? 0 : value) + 1, COUNTER_NAME);
+        jdbcTemplate.update(
+                "UPDATE lab_counter SET value = ? WHERE name = ?",
+                (value == null ? 0 : value) + 1,
+                COUNTER_NAME);
     }
 
     private void incrementWithRedisLock(long workMs, long leaseMs) throws InterruptedException {
@@ -134,9 +149,16 @@ public class LockDemoService {
             sleep(5);
         }
         try {
-            Long value = jdbcTemplate.queryForObject("SELECT value FROM lab_counter WHERE name = ?", Long.class, COUNTER_NAME);
+            Long value =
+                    jdbcTemplate.queryForObject(
+                            "SELECT value FROM lab_counter WHERE name = ?",
+                            Long.class,
+                            COUNTER_NAME);
             sleep(workMs);
-            jdbcTemplate.update("UPDATE lab_counter SET value = ? WHERE name = ?", (value == null ? 0 : value) + 1, COUNTER_NAME);
+            jdbcTemplate.update(
+                    "UPDATE lab_counter SET value = ? WHERE name = ?",
+                    (value == null ? 0 : value) + 1,
+                    COUNTER_NAME);
         } finally {
             // 只删自己的锁：Lua 比较 token，防止锁过期后误删别人的
             lockHelper.unlock(LOCK_KEY, token);

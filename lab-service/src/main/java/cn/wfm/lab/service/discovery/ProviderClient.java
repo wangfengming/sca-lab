@@ -1,12 +1,11 @@
 package cn.wfm.lab.service.discovery;
 
-import org.springframework.cloud.openfeign.FeignClient;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-
 import cn.wfm.lab.service.config.ApiResponse;
 import cn.wfm.lab.service.discovery.DiscoveryDtos.ProviderInfo;
 import cn.wfm.lab.service.discovery.DiscoveryDtos.ProviderWork;
+import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 
 /** OpenFeign 客户端：按服务名 lab-provider 从 Nacos 拉实例，由 LoadBalancer 做轮询。 */
 @FeignClient(name = "lab-provider", fallbackFactory = ProviderClientFallbackFactory.class)

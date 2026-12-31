@@ -1,7 +1,7 @@
-import classNames from 'classnames';
-import { useSyncExternalStore } from 'react';
-import { getToastsSnapshot, removeToast, subscribeToasts } from '../../stores/toast';
-import styles from './Toaster.module.css';
+import classNames from "classnames";
+import { useSyncExternalStore } from "react";
+import { getToastsSnapshot, removeToast, subscribeToasts } from "../../stores/toast";
+import styles from "./Toaster.module.css";
 
 export function Toaster() {
   const toasts = useSyncExternalStore(subscribeToasts, getToastsSnapshot);
@@ -14,7 +14,7 @@ export function Toaster() {
         <button
           key={item.id}
           type="button"
-          className={classNames(styles.toast, item.tone === 'error' && styles.error, item.tone === 'ok' && styles.ok)}
+          className={classNames(styles.toast, item.tone === "error" && styles.error, item.tone === "ok" && styles.ok)}
           onClick={() => removeToast(item.id)}
         >
           {item.text}

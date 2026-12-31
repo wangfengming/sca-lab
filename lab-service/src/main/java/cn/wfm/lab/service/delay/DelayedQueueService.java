@@ -1,25 +1,7 @@
 package cn.wfm.lab.service.delay;
 
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Service;
-
-import com.fasterxml.jackson.databind.ObjectMapper;
-
-import cn.wfm.lab.service.config.InstanceInfo;
 import cn.wfm.lab.service.common.OperationResult;
+import cn.wfm.lab.service.config.InstanceInfo;
 import cn.wfm.lab.service.delay.DelayDtos.DelayCounts;
 import cn.wfm.lab.service.delay.DelayDtos.DelayEnqueueResponse;
 import cn.wfm.lab.service.delay.DelayDtos.DelayJobRequest;
@@ -27,11 +9,26 @@ import cn.wfm.lab.service.delay.DelayDtos.DelayJobView;
 import cn.wfm.lab.service.delay.DelayDtos.DelayStateResponse;
 import cn.wfm.lab.service.delay.DelayDtos.InflightJobView;
 import cn.wfm.lab.service.delay.DelayDtos.PendingJobView;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
 
 /**
  * 延迟队列 + 可靠队列（LPUSH/BRPOPLPUSH/LMOVE 思路）的最小实现：
+ *
  * <pre>
  * ZSET pending(score=到期时间)
  *   ──(Lua 原子搬运：ZRANGEBYSCORE + ZREM + LPUSH)──▶ LIST ready
@@ -40,6 +37,7 @@ import jakarta.annotation.PreDestroy;
  *   处理失败：留在 processing，不删；靠 ZSET inflight 的“可见性超时”到期后由 Lua 搬回 pending 重试
  *   达到最大重试次数：进入死信 LIST dead
  * </pre>
+ *
  * 把 CLIENT list 里的队列全部做成原子操作，多实例并发也不会重复消费。
  */
 @Service
@@ -59,16 +57,21 @@ public class DelayedQueueService {
     private static final long RETRY_BACKOFF_MS = 1200;
     private static final int MAX_RETRIES = 3;
 
-    private static final DefaultRedisScript<List> PROMOTE_SCRIPT = new DefaultRedisScript<>("""
+    private static final DefaultRedisScript<List> PROMOTE_SCRIPT =
+            new DefaultRedisScript<>(
+                    """
             local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, tonumber(ARGV[2]))
             for _, id in ipairs(due) do
                 redis.call('ZREM', KEYS[1], id)
                 redis.call('LPUSH', KEYS[2], id)
             end
             return due
-            """, List.class);
+            """,
+                    List.class);
 
-    private static final DefaultRedisScript<List> REQUEUE_SCRIPT = new DefaultRedisScript<>("""
+    private static final DefaultRedisScript<List> REQUEUE_SCRIPT =
+            new DefaultRedisScript<>(
+                    """
             local expired = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, 10)
             for _, id in ipairs(expired) do
                 redis.call('ZREM', KEYS[1], id)
@@ -76,7 +79,8 @@ public class DelayedQueueService {
                 redis.call('ZADD', KEYS[3], ARGV[1], id)
             end
             return expired
-            """, List.class);
+            """,
+                    List.class);
 
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
@@ -84,7 +88,8 @@ public class DelayedQueueService {
     private volatile boolean running = true;
     private Thread workerThread;
 
-    public DelayedQueueService(StringRedisTemplate redis, ObjectMapper objectMapper, InstanceInfo instanceInfo) {
+    public DelayedQueueService(
+            StringRedisTemplate redis, ObjectMapper objectMapper, InstanceInfo instanceInfo) {
         this.redis = redis;
         this.objectMapper = objectMapper;
         this.instanceInfo = instanceInfo;
@@ -157,8 +162,11 @@ public class DelayedQueueService {
         try {
             long now = System.currentTimeMillis();
             redis.execute(PROMOTE_SCRIPT, List.of(PENDING, READY), String.valueOf(now), "20");
-            List<String> expired = redis.execute(REQUEUE_SCRIPT, List.of(INFLIGHT, PROCESSING, PENDING),
-                    String.valueOf(now));
+            List<String> expired =
+                    redis.execute(
+                            REQUEUE_SCRIPT,
+                            List.of(INFLIGHT, PROCESSING, PENDING),
+                            String.valueOf(now));
             if (expired != null) {
                 for (String jobId : expired) {
                     Map<String, Object> status = readStatus(jobId);
@@ -179,7 +187,9 @@ public class DelayedQueueService {
     private void workLoop() {
         while (running) {
             try {
-                String jobId = redis.opsForList().rightPopAndLeftPush(READY, PROCESSING, Duration.ofSeconds(1));
+                String jobId =
+                        redis.opsForList()
+                                .rightPopAndLeftPush(READY, PROCESSING, Duration.ofSeconds(1));
                 if (jobId != null) {
                     handle(jobId);
                 }
@@ -229,7 +239,8 @@ public class DelayedQueueService {
                 writeStatus(jobId, status);
             } else {
                 // 不确认（不移出 processing）：等重试退避时间到达后由 tick 搬回 pending
-                redis.opsForZSet().add(INFLIGHT, jobId, System.currentTimeMillis() + RETRY_BACKOFF_MS);
+                redis.opsForZSet()
+                        .add(INFLIGHT, jobId, System.currentTimeMillis() + RETRY_BACKOFF_MS);
                 status.put("state", "RETRY_WAIT");
                 status.put("lastError", "模拟处理失败（第 " + retries + " 次）");
                 status.put("updatedAt", System.currentTimeMillis());
@@ -242,7 +253,9 @@ public class DelayedQueueService {
         redis.opsForList().remove(PROCESSING, 1, jobId);
         redis.opsForZSet().remove(INFLIGHT, jobId);
         status.put("state", "DONE");
-        status.put("result", "processed: " + payload.get("payload") + " by port " + instanceInfo.port());
+        status.put(
+                "result",
+                "processed: " + payload.get("payload") + " by port " + instanceInfo.port());
         status.put("finishedAt", System.currentTimeMillis());
         status.put("updatedAt", System.currentTimeMillis());
         writeStatus(jobId, status);
@@ -254,14 +267,16 @@ public class DelayedQueueService {
         List<PendingJobView> pending = new ArrayList<>();
         var pendingRange = redis.opsForZSet().rangeWithScores(PENDING, 0, 49);
         if (pendingRange != null) {
-            pendingRange.forEach(t -> {
-                long dueAt = t.getScore() == null ? 0 : t.getScore().longValue();
-                pending.add(PendingJobView.builder()
-                        .jobId(t.getValue())
-                        .dueAt(dueAt)
-                        .waitMs(Math.max(0, dueAt - now))
-                        .build());
-            });
+            pendingRange.forEach(
+                    t -> {
+                        long dueAt = t.getScore() == null ? 0 : t.getScore().longValue();
+                        pending.add(
+                                PendingJobView.builder()
+                                        .jobId(t.getValue())
+                                        .dueAt(dueAt)
+                                        .waitMs(Math.max(0, dueAt - now))
+                                        .build());
+                    });
         }
         List<String> ready = nullSafe(redis.opsForList().range(READY, 0, 49));
         List<String> processing = nullSafe(redis.opsForList().range(PROCESSING, 0, 49));
@@ -270,10 +285,16 @@ public class DelayedQueueService {
         List<InflightJobView> inflight = new ArrayList<>();
         var inflightRange = redis.opsForZSet().rangeWithScores(INFLIGHT, 0, 49);
         if (inflightRange != null) {
-            inflightRange.forEach(t -> {
-                long at = t.getScore() == null ? 0 : t.getScore().longValue();
-                inflight.add(InflightJobView.builder().jobId(t.getValue()).at(at).inMs(at - now).build());
-            });
+            inflightRange.forEach(
+                    t -> {
+                        long at = t.getScore() == null ? 0 : t.getScore().longValue();
+                        inflight.add(
+                                InflightJobView.builder()
+                                        .jobId(t.getValue())
+                                        .at(at)
+                                        .inMs(at - now)
+                                        .build());
+                    });
         }
 
         List<Map<String, Object>> statusMaps = new ArrayList<>();
@@ -284,7 +305,9 @@ public class DelayedQueueService {
                 statusMaps.add(parsed);
             }
         }
-        statusMaps.sort(Comparator.comparingLong(m -> -((Number) m.getOrDefault("createdAt", 0L)).longValue()));
+        statusMaps.sort(
+                Comparator.comparingLong(
+                        m -> -((Number) m.getOrDefault("createdAt", 0L)).longValue()));
         if (statusMaps.size() > 60) {
             statusMaps = new ArrayList<>(statusMaps.subList(0, 60));
         }
@@ -293,12 +316,13 @@ public class DelayedQueueService {
             jobs.add(toJobView(statusMap));
         }
 
-        DelayCounts counts = DelayCounts.builder()
-                .pending(nullSafeLong(redis.opsForZSet().zCard(PENDING)))
-                .ready(nullSafeLong(redis.opsForList().size(READY)))
-                .processing(nullSafeLong(redis.opsForList().size(PROCESSING)))
-                .dead(nullSafeLong(redis.opsForList().size(DEAD)))
-                .build();
+        DelayCounts counts =
+                DelayCounts.builder()
+                        .pending(nullSafeLong(redis.opsForZSet().zCard(PENDING)))
+                        .ready(nullSafeLong(redis.opsForList().size(READY)))
+                        .processing(nullSafeLong(redis.opsForList().size(PROCESSING)))
+                        .dead(nullSafeLong(redis.opsForList().size(DEAD)))
+                        .build();
         return DelayStateResponse.builder()
                 .instancePort(instanceInfo.port())
                 .pending(pending)
@@ -399,5 +423,4 @@ public class DelayedQueueService {
     private static long nullSafeLong(Long value) {
         return value == null ? 0 : value;
     }
-
 }

@@ -1,6 +1,6 @@
-import { createEmitter } from '../utils/emitter';
+import { createEmitter } from "../utils/emitter";
 
-export type ToastTone = 'ok' | 'error' | 'info';
+export type ToastTone = "ok" | "error" | "info";
 
 export interface ToastItem {
   id: number;
@@ -18,7 +18,7 @@ function push(text: string, tone: ToastTone): void {
   const item: ToastItem = { id, tone, text };
   items = [...items, item];
   changes.emit();
-  const timer = setTimeout(() => removeToast(id), tone === 'error' ? 5000 : 3000);
+  const timer = setTimeout(() => removeToast(id), tone === "error" ? 5000 : 3000);
   timers.set(id, timer);
 }
 
@@ -42,12 +42,12 @@ export function getToastsSnapshot(): ToastItem[] {
 
 export const toast = {
   success(text: string) {
-    push(text, 'ok');
+    push(text, "ok");
   },
   error(text: string) {
-    push(text, 'error');
+    push(text, "error");
   },
   info(text: string) {
-    push(text, 'info');
+    push(text, "info");
   },
 };

@@ -1,12 +1,8 @@
 package cn.wfm.lab.service.sentinel;
 
-import java.util.ArrayList;
-import java.util.List;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
-
+import cn.wfm.lab.service.sentinel.SentinelDtos.DegradeRuleView;
+import cn.wfm.lab.service.sentinel.SentinelDtos.FlowRuleView;
+import cn.wfm.lab.service.sentinel.SentinelDtos.RulesResponse;
 import com.alibaba.cloud.nacos.NacosConfigManager;
 import com.alibaba.csp.sentinel.slots.block.RuleConstant;
 import com.alibaba.csp.sentinel.slots.block.degrade.DegradeRule;
@@ -19,17 +15,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-
 import jakarta.annotation.PostConstruct;
-
-import cn.wfm.lab.service.sentinel.SentinelDtos.DegradeRuleView;
-import cn.wfm.lab.service.sentinel.SentinelDtos.FlowRuleView;
-import cn.wfm.lab.service.sentinel.SentinelDtos.RulesResponse;
+import java.util.ArrayList;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
 
 /**
- * Sentinel 规则通过 Nacos 配置中心下发 + 监听，保证所有 lab-service 实例拿到同一份规则。
- * 限流与熔断分别存两份配置（lab-sentinel-flow.json / lab-sentinel-degrade.json），
- * 避免改一种规则时把另一种规则的旧快照覆盖回去。
+ * Sentinel 规则通过 Nacos 配置中心下发 + 监听，保证所有 lab-service 实例拿到同一份规则。 限流与熔断分别存两份配置（lab-sentinel-flow.json /
+ * lab-sentinel-degrade.json）， 避免改一种规则时把另一种规则的旧快照覆盖回去。
  */
 @Service
 public class SentinelRuleService {
@@ -56,31 +51,41 @@ public class SentinelRuleService {
     public void init() {
         ConfigService configService = nacosConfigManager.getConfigService();
         try {
-            String flow = configService.getConfigAndSignListener(FLOW_DATA_ID, GROUP, 3000, new Listener() {
-                @Override
-                public void receiveConfigInfo(String configInfo) {
-                    applyFlowJson(configInfo);
-                }
+            String flow =
+                    configService.getConfigAndSignListener(
+                            FLOW_DATA_ID,
+                            GROUP,
+                            3000,
+                            new Listener() {
+                                @Override
+                                public void receiveConfigInfo(String configInfo) {
+                                    applyFlowJson(configInfo);
+                                }
 
-                @Override
-                public java.util.concurrent.Executor getExecutor() {
-                    return null;
-                }
-            });
+                                @Override
+                                public java.util.concurrent.Executor getExecutor() {
+                                    return null;
+                                }
+                            });
             if (flow != null && !flow.isBlank()) {
                 applyFlowJson(flow);
             }
-            String degrade = configService.getConfigAndSignListener(DEGRADE_DATA_ID, GROUP, 3000, new Listener() {
-                @Override
-                public void receiveConfigInfo(String configInfo) {
-                    applyDegradeJson(configInfo);
-                }
+            String degrade =
+                    configService.getConfigAndSignListener(
+                            DEGRADE_DATA_ID,
+                            GROUP,
+                            3000,
+                            new Listener() {
+                                @Override
+                                public void receiveConfigInfo(String configInfo) {
+                                    applyDegradeJson(configInfo);
+                                }
 
-                @Override
-                public java.util.concurrent.Executor getExecutor() {
-                    return null;
-                }
-            });
+                                @Override
+                                public java.util.concurrent.Executor getExecutor() {
+                                    return null;
+                                }
+                            });
             if (degrade != null && !degrade.isBlank()) {
                 applyDegradeJson(degrade);
             }
@@ -112,7 +117,8 @@ public class SentinelRuleService {
         return rules();
     }
 
-    public synchronized RulesResponse applyDegradeRule(double rtMs, int timeWindowSeconds, int minRequestAmount) {
+    public synchronized RulesResponse applyDegradeRule(
+            double rtMs, int timeWindowSeconds, int minRequestAmount) {
         if (rtMs <= 0) {
             throw new IllegalArgumentException("rtMs 需大于 0");
         }
@@ -141,26 +147,32 @@ public class SentinelRuleService {
     public RulesResponse rules() {
         List<FlowRuleView> flows = new ArrayList<>();
         for (FlowRule rule : flowRules) {
-            flows.add(FlowRuleView.builder()
-                    .resource(rule.getResource())
-                    .grade("QPS")
-                    .count(rule.getCount())
-                    .controlBehavior(rule.getControlBehavior() == 0 ? "快速失败"
-                            : String.valueOf(rule.getControlBehavior()))
-                    .build());
+            flows.add(
+                    FlowRuleView.builder()
+                            .resource(rule.getResource())
+                            .grade("QPS")
+                            .count(rule.getCount())
+                            .controlBehavior(
+                                    rule.getControlBehavior() == 0
+                                            ? "快速失败"
+                                            : String.valueOf(rule.getControlBehavior()))
+                            .build());
         }
         List<DegradeRuleView> degrades = new ArrayList<>();
         for (DegradeRule rule : degradeRules) {
-            degrades.add(DegradeRuleView.builder()
-                    .resource(rule.getResource())
-                    .grade(rule.getGrade() == RuleConstant.DEGRADE_GRADE_RT ? "慢调用比例(平均RT)"
-                            : String.valueOf(rule.getGrade()))
-                    .rtMs(rule.getCount())
-                    .timeWindowSeconds(rule.getTimeWindow())
-                    .minRequestAmount(rule.getMinRequestAmount())
-                    .statIntervalMs(rule.getStatIntervalMs())
-                    .slowRatioThreshold(rule.getSlowRatioThreshold())
-                    .build());
+            degrades.add(
+                    DegradeRuleView.builder()
+                            .resource(rule.getResource())
+                            .grade(
+                                    rule.getGrade() == RuleConstant.DEGRADE_GRADE_RT
+                                            ? "慢调用比例(平均RT)"
+                                            : String.valueOf(rule.getGrade()))
+                            .rtMs(rule.getCount())
+                            .timeWindowSeconds(rule.getTimeWindow())
+                            .minRequestAmount(rule.getMinRequestAmount())
+                            .statIntervalMs(rule.getStatIntervalMs())
+                            .slowRatioThreshold(rule.getSlowRatioThreshold())
+                            .build());
         }
         return RulesResponse.builder().flowRules(flows).degradeRules(degrades).build();
     }
@@ -236,7 +248,9 @@ public class SentinelRuleService {
                     rule.setResource(node.path("resource").asText());
                     rule.setGrade(node.path("grade").asInt(RuleConstant.FLOW_GRADE_QPS));
                     rule.setCount(node.path("count").asDouble());
-                    rule.setControlBehavior(node.path("controlBehavior").asInt(RuleConstant.CONTROL_BEHAVIOR_DEFAULT));
+                    rule.setControlBehavior(
+                            node.path("controlBehavior")
+                                    .asInt(RuleConstant.CONTROL_BEHAVIOR_DEFAULT));
                     rule.setLimitApp(node.path("limitApp").asText("default"));
                     flows.add(rule);
                 }

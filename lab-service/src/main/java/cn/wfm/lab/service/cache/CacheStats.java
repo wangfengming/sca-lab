@@ -1,7 +1,6 @@
 package cn.wfm.lab.service.cache;
 
 import java.util.concurrent.atomic.AtomicLong;
-
 import org.springframework.stereotype.Component;
 
 /** 单实例内存计数器，用来直观看到 L1 / L2 / DB 各自命中次数。 */

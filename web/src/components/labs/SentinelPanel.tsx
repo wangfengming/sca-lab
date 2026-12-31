@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
-import { api } from '../../api/http';
-import { usePolling } from '../../utils/usePolling';
-import { Callout } from '../common/Callout';
-import styles from './labs.module.css';
-import { SentinelDegradeCard, type DegradeRuleView } from './SentinelDegradeCard';
-import { SentinelFlowCard, type FlowRuleView } from './SentinelFlowCard';
+import { useRef, useState } from "react";
+import { api } from "../../api/http";
+import { usePolling } from "../../utils/usePolling";
+import { Callout } from "../common/Callout";
+import styles from "./labs.module.css";
+import { SentinelDegradeCard, type DegradeRuleView } from "./SentinelDegradeCard";
+import { SentinelFlowCard, type FlowRuleView } from "./SentinelFlowCard";
 
 interface RulesResp {
   flowRules: FlowRuleView[];
@@ -15,13 +15,13 @@ export function SentinelPanel() {
   const [loaded, setLoaded] = useState(false);
   const [flowRules, setFlowRules] = useState<FlowRuleView[]>([]);
   const [degradeRules, setDegradeRules] = useState<DegradeRuleView[]>([]);
-  const signature = useRef('');
+  const signature = useRef("");
 
   // 规则持久化在 Nacos，页面刷新或重新进入后需要主动拉一次，否则 UI 会显示“未设置规则”；
   // 同时轮询能感知另一个实例/其他页面下发的规则变化。内容没变就不 setState，避免每 4 秒无谓重渲染。
   const loadRules = async () => {
     try {
-      const resp = await api.get<RulesResp>('/api/sentinel/rules');
+      const resp = await api.get<RulesResp>("/api/sentinel/rules");
       setLoaded(true);
       const next = JSON.stringify([resp.flowRules, resp.degradeRules]);
       if (next !== signature.current) {
@@ -39,9 +39,10 @@ export function SentinelPanel() {
   return (
     <div className={styles.panel}>
       <Callout title="原理：">
-        <code>@SentinelResource</code> 标记的资源会被 Sentinel 环绕；QPS 流控超过阈值直接走 blockHandler（返回 429），慢调用熔断在统计窗口内 RT
-        超阈值且慢调用比例 ≥ 50% 后打开断路器，后续请求走 blockHandler（DegradeException）指定时间窗。规则通过 Nacos 配置文件{' '}
-        <code>lab-sentinel-flow.json</code> / <code>lab-sentinel-degrade.json</code> 同步给两个 lab-service 实例。
+        <code>@SentinelResource</code> 标记的资源会被 Sentinel 环绕；QPS 流控超过阈值直接走 blockHandler（返回
+        429），慢调用熔断在统计窗口内 RT 超阈值且慢调用比例 ≥ 50% 后打开断路器，后续请求走
+        blockHandler（DegradeException）指定时间窗。规则通过 Nacos 配置文件 <code>lab-sentinel-flow.json</code> /{" "}
+        <code>lab-sentinel-degrade.json</code> 同步给两个 lab-service 实例。
       </Callout>
 
       <div className={styles.split}>

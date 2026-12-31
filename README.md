@@ -22,6 +22,9 @@ cd ~/Dev/tmp/sca-lab
 
 # 4) 端到端冒烟（28 项检查，覆盖全部实验）
 ./scripts/e2e.sh
+
+# 5) 代码规范检查（后端 Spotless + Checkstyle；前端 ESLint + Prettier + tsc --noEmit）
+./scripts/lint.sh
 ```
 
 打开实验台：<http://127.0.0.1:15173> ；Nacos 控制台：<http://127.0.0.1:18080> 。
@@ -99,7 +102,9 @@ sca-lab/
 │   ├── start-backend.sh / stop-backend.sh
 │   ├── start-web.sh
 │   ├── start-all.sh / stop-all.sh
+│   ├── lint.sh / format.sh     # 后端 + 前端规范检查 / 自动格式化
 │   └── e2e.sh                  # 28 项端到端断言
+├── config/checkstyle/checkstyle.xml  # Checkstyle 规则配置
 ├── lab-gateway/                # Spring Cloud Gateway
 ├── lab-provider/               # Nacos 下游服务
 ├── lab-service/                # 所有实验接口
@@ -257,6 +262,26 @@ Redis 主要 key：
 - 仍然保留 `Map` 的只有两类：真正的动态字典（如 `HotKeyResponse.sourceCounts`、`HealthResponse.components`）和 Redis 内部状态存储（延迟队列的 status Hash 内部读写，出口已转成 `DelayJobView`）。
 - 实体表查询不再返回 `JdbcTemplate.queryForList` 的裸 Map，统一用 RowMapper 映射到出参 record（`OrderView`、`OutboxView` 等）；动态列选择（索引实验样本行）也在 RowMapper 里按结果集列名映射到 `IndexSampleRow`。
 - **对象构造统一走 Builder**：所有对外 DTO / VO 与缓存值 record（provider DTO、各域 `XxxDtos`、`Item`、`CachedItem`、`LogicalValue`、`ApiResponse`、`OperationResult`）都加 `@Builder`（Lombok 1.18.38 支持 record 的 `@Builder`，不需要转普通类），业务代码里一律用 `Xxx.builder().field(value)...build()` 构造，避免 `new Xxx(a, b, null, c)` 这种位置参数；请求 DTO 由 Jackson 直接反序列化到 record 规范构造器（compact constructor 负责默认值）。`ApiResponse.ok/error`、`OperationResult.ok`、`CachedItem.of/empty` 保留有名字的静态工厂（内部同样用 builder 构造）；仅 Service 内部 private record（如 `OutboxService.CreateTxResult`）保留简单构造。
+
+## 代码规范（后端 Spotless + Checkstyle；前端 ESLint + Prettier + tsc --noEmit）
+
+Java 后端的格式化与规范检查直接集成在根 `pom.xml`，`mvn validate`（以及后续 `package`/`verify`）都会自动执行，不通过即构建失败：
+
+- **格式化：Spotless + Google Java Format 1.24.0（AOSP 风格）**（4 空格缩进、100 列；沿用项目的 4 空格习惯）
+  - 自动执行：后端 `mvn spotless:apply`；`./scripts/format.sh` 会同时格式化后端与前端
+  - 检查模式：`mvn spotless:check`（已绑定 `validate` 阶段）
+  - 同时处理：删除未使用 import、去行尾空白、保证文件末尾换行
+  - 说明：Google Java Format 会按 100 列折行；无法拆分的长字符串字面量/注释会允许超宽，Checkstyle 不再重复限制 `LineLength` 避免误报
+- **规范检查：Checkstyle 10.21.0 + maven-checkstyle-plugin 3.6.0**
+  - 配置文件：`config/checkstyle/checkstyle.xml`（`./scripts/lint.sh` 或 `mvn checkstyle:check`）
+  - 当前规则：无 Tab、禁止通配符/重复/未使用 import、必须写花括号、无空语句、`1L` 而不是小写 `l`、修饰符顺序、包名/类名/方法名/字段名/参数名/局部变量名命名规范（`log` 例外）
+- **前端规范（`web/`）**（参照 kb 项目配置，去掉 `@/` 路径别名分组）
+  - ESLint 9 flat config：`web/eslint.config.js`（`@eslint/js` + `typescript-eslint` recommended + `eslint-plugin-react` + `react-hooks` + `import/order` + `eslint-config-prettier`）；关闭 `react/prop-types` 与 `react/no-unescaped-entities`，未使用变量允许 `_` 前缀，`object-shorthand` 与 `array-type` 为 warn
+  - Prettier：`web/.prettierrc`（`printWidth: 120`、2 空格、`trailingComma: all`、`endOfLine: lf`，引号/分号沿用 Prettier 默认：双引号、带分号），忽略 `dist/`、`node_modules/`、`pnpm-lock.yaml`
+  - TypeScript 类型检查：`tsc --noEmit`（`pnpm --dir web typecheck`），`build` 前也会执行
+  - 脚本：`pnpm --dir web lint` / `lint:fix` / `format` / `format:fix` / `typecheck` / `verify`（= lint + format + typecheck）
+  - 已修复接入时发现的 React 19 hooks 规则问题：`usePolling` 的 ref 写入移入 effect、`DelayPanel` 不在 render 中调用 `Date.now()`、导航 hash 更新抽成模块函数、清理无效 eslint-disable 注释
+- **IDE 配置**：IntelliJ IDEA 安装 Lombok 插件并开启 annotation processing；提交前执行 `./scripts/lint.sh` 或 `./scripts/format.sh` 即可（两端一起检查/格式化）。
 
 ## 常用接口
 

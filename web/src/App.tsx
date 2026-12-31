@@ -1,30 +1,20 @@
-import { useEffect, useState } from 'react';
-import classNames from 'classnames';
-import styles from './App.module.css';
-import { Icon, type IconName } from './components/icons/Icon';
-import { Toaster } from './components/common/Toaster';
-import { OverviewPanel } from './components/labs/OverviewPanel';
-import { ConfigPanel } from './components/labs/ConfigPanel';
-import { DiscoveryPanel } from './components/labs/DiscoveryPanel';
-import { SentinelPanel } from './components/labs/SentinelPanel';
-import { CachePanel } from './components/labs/CachePanel';
-import { LockPanel } from './components/labs/LockPanel';
-import { DelayPanel } from './components/labs/DelayPanel';
-import { OutboxPanel } from './components/labs/OutboxPanel';
-import { RocketMqPanel } from './components/labs/RocketMqPanel';
-import { IndexPanel } from './components/labs/IndexPanel';
+import { useEffect, useState } from "react";
+import classNames from "classnames";
+import styles from "./App.module.css";
+import { Icon, type IconName } from "./components/icons/Icon";
+import { Toaster } from "./components/common/Toaster";
+import { OverviewPanel } from "./components/labs/OverviewPanel";
+import { ConfigPanel } from "./components/labs/ConfigPanel";
+import { DiscoveryPanel } from "./components/labs/DiscoveryPanel";
+import { SentinelPanel } from "./components/labs/SentinelPanel";
+import { CachePanel } from "./components/labs/CachePanel";
+import { LockPanel } from "./components/labs/LockPanel";
+import { DelayPanel } from "./components/labs/DelayPanel";
+import { OutboxPanel } from "./components/labs/OutboxPanel";
+import { RocketMqPanel } from "./components/labs/RocketMqPanel";
+import { IndexPanel } from "./components/labs/IndexPanel";
 
-type LabKey =
-  | 'overview'
-  | 'config'
-  | 'discovery'
-  | 'sentinel'
-  | 'cache'
-  | 'lock'
-  | 'delay'
-  | 'outbox'
-  | 'mq'
-  | 'index';
+type LabKey = "overview" | "config" | "discovery" | "sentinel" | "cache" | "lock" | "delay" | "outbox" | "mq" | "index";
 
 interface LabDef {
   key: LabKey;
@@ -35,23 +25,81 @@ interface LabDef {
 }
 
 const LABS: LabDef[] = [
-  { key: 'overview', label: '总览', icon: 'overview', group: '开始', tagline: '系统拓扑、基础设施与运行状态' },
-  { key: 'config', label: '配置中心 Nacos', icon: 'config', group: '微服务基础', tagline: 'Nacos 配置 + @RefreshScope 热更新，多实例广播生效' },
-  { key: 'discovery', label: '服务发现与 Feign', icon: 'discovery', group: '微服务基础', tagline: 'Nacos 注册发现 + LoadBalancer 轮询 + OpenFeign 降级' },
-  { key: 'sentinel', label: 'Sentinel 限流熔断', icon: 'sentinel', group: '流量治理', tagline: 'QPS 限流与慢调用熔断，规则经 Nacos 同步到所有实例' },
-  { key: 'cache', label: '多级缓存与热点 Key', icon: 'cache', group: 'Redis 场景', tagline: 'L1/L2 缓存、穿透/击穿/雪崩，以及 Pub/Sub 失效广播' },
-  { key: 'lock', label: '分布式锁', icon: 'lock', group: 'Redis 场景', tagline: 'SET NX PX + Lua 比较 token 解锁；并发自增对比实验' },
-  { key: 'delay', label: '延迟队列', icon: 'delay', group: 'Redis 场景', tagline: 'ZSet 定时 + Lua 原子搬运 + BRPOPLPUSH 可靠消费 + 死信' },
-  { key: 'outbox', label: 'Outbox 本地消息表', icon: 'outbox', group: '消息与一致性', tagline: '业务与欠条同事务，兜底重发，消费端唯一键幂等' },
-  { key: 'mq', label: 'RocketMQ', icon: 'mq', group: '消息与一致性', tagline: 'Spring Cloud Stream + RocketMQ binder 发送、消费与重试' },
-  { key: 'index', label: 'MySQL 索引实验', icon: 'index', group: '数据库', tagline: '100 万行数据上的 EXPLAIN：最左前缀、覆盖索引、前缀索引、深分页' },
+  { key: "overview", label: "总览", icon: "overview", group: "开始", tagline: "系统拓扑、基础设施与运行状态" },
+  {
+    key: "config",
+    label: "配置中心 Nacos",
+    icon: "config",
+    group: "微服务基础",
+    tagline: "Nacos 配置 + @RefreshScope 热更新，多实例广播生效",
+  },
+  {
+    key: "discovery",
+    label: "服务发现与 Feign",
+    icon: "discovery",
+    group: "微服务基础",
+    tagline: "Nacos 注册发现 + LoadBalancer 轮询 + OpenFeign 降级",
+  },
+  {
+    key: "sentinel",
+    label: "Sentinel 限流熔断",
+    icon: "sentinel",
+    group: "流量治理",
+    tagline: "QPS 限流与慢调用熔断，规则经 Nacos 同步到所有实例",
+  },
+  {
+    key: "cache",
+    label: "多级缓存与热点 Key",
+    icon: "cache",
+    group: "Redis 场景",
+    tagline: "L1/L2 缓存、穿透/击穿/雪崩，以及 Pub/Sub 失效广播",
+  },
+  {
+    key: "lock",
+    label: "分布式锁",
+    icon: "lock",
+    group: "Redis 场景",
+    tagline: "SET NX PX + Lua 比较 token 解锁；并发自增对比实验",
+  },
+  {
+    key: "delay",
+    label: "延迟队列",
+    icon: "delay",
+    group: "Redis 场景",
+    tagline: "ZSet 定时 + Lua 原子搬运 + BRPOPLPUSH 可靠消费 + 死信",
+  },
+  {
+    key: "outbox",
+    label: "Outbox 本地消息表",
+    icon: "outbox",
+    group: "消息与一致性",
+    tagline: "业务与欠条同事务，兜底重发，消费端唯一键幂等",
+  },
+  {
+    key: "mq",
+    label: "RocketMQ",
+    icon: "mq",
+    group: "消息与一致性",
+    tagline: "Spring Cloud Stream + RocketMQ binder 发送、消费与重试",
+  },
+  {
+    key: "index",
+    label: "MySQL 索引实验",
+    icon: "index",
+    group: "数据库",
+    tagline: "100 万行数据上的 EXPLAIN：最左前缀、覆盖索引、前缀索引、深分页",
+  },
 ];
 
-const GROUPS = ['开始', '微服务基础', '流量治理', 'Redis 场景', '消息与一致性', '数据库'];
+const GROUPS = ["开始", "微服务基础", "流量治理", "Redis 场景", "消息与一致性", "数据库"];
 
 function readHash(): LabKey {
-  const hash = window.location.hash.replace('#', '');
-  return LABS.some((l) => l.key === hash) ? (hash as LabKey) : 'overview';
+  const hash = window.location.hash.replace("#", "");
+  return LABS.some((l) => l.key === hash) ? (hash as LabKey) : "overview";
+}
+
+function setHash(key: string): void {
+  window.location.hash = key;
 }
 
 export default function App() {
@@ -59,12 +107,12 @@ export default function App() {
 
   useEffect(() => {
     const onHash = () => setActive(readHash());
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
   const navigate = (key: string) => {
-    window.location.hash = key;
+    setHash(key);
     setActive(key as LabKey);
   };
 
@@ -126,16 +174,16 @@ export default function App() {
           </div>
         </header>
         <div className={styles.content}>
-          {active === 'overview' && <OverviewPanel onNavigate={navigate} />}
-          {active === 'config' && <ConfigPanel />}
-          {active === 'discovery' && <DiscoveryPanel />}
-          {active === 'sentinel' && <SentinelPanel />}
-          {active === 'cache' && <CachePanel />}
-          {active === 'lock' && <LockPanel />}
-          {active === 'delay' && <DelayPanel />}
-          {active === 'outbox' && <OutboxPanel />}
-          {active === 'mq' && <RocketMqPanel />}
-          {active === 'index' && <IndexPanel />}
+          {active === "overview" && <OverviewPanel onNavigate={navigate} />}
+          {active === "config" && <ConfigPanel />}
+          {active === "discovery" && <DiscoveryPanel />}
+          {active === "sentinel" && <SentinelPanel />}
+          {active === "cache" && <CachePanel />}
+          {active === "lock" && <LockPanel />}
+          {active === "delay" && <DelayPanel />}
+          {active === "outbox" && <OutboxPanel />}
+          {active === "mq" && <RocketMqPanel />}
+          {active === "index" && <IndexPanel />}
         </div>
       </main>
       <Toaster />

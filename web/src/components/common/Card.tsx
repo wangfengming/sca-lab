@@ -1,6 +1,6 @@
-import classNames from 'classnames';
-import type { ReactNode } from 'react';
-import ui from './ui.module.css';
+import classNames from "classnames";
+import type { ReactNode } from "react";
+import ui from "./ui.module.css";
 
 interface CardProps {
   title?: string;

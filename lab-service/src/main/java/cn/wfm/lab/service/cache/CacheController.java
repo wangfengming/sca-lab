@@ -1,5 +1,14 @@
 package cn.wfm.lab.service.cache;
 
+import cn.wfm.lab.service.cache.CacheDtos.CacheEvictResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemUpdateRequest;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemUpdateResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheItemsResponse;
+import cn.wfm.lab.service.cache.CacheDtos.CacheStatsResponse;
+import cn.wfm.lab.service.cache.CacheDtos.HotKeyRequest;
+import cn.wfm.lab.service.cache.CacheDtos.HotKeyResponse;
+import cn.wfm.lab.service.config.InstanceInfo;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -10,16 +19,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import cn.wfm.lab.service.config.InstanceInfo;
-import cn.wfm.lab.service.cache.CacheDtos.CacheEvictResponse;
-import cn.wfm.lab.service.cache.CacheDtos.CacheItemResponse;
-import cn.wfm.lab.service.cache.CacheDtos.CacheItemUpdateRequest;
-import cn.wfm.lab.service.cache.CacheDtos.CacheItemUpdateResponse;
-import cn.wfm.lab.service.cache.CacheDtos.CacheItemsResponse;
-import cn.wfm.lab.service.cache.CacheDtos.CacheStatsResponse;
-import cn.wfm.lab.service.cache.CacheDtos.HotKeyRequest;
-import cn.wfm.lab.service.cache.CacheDtos.HotKeyResponse;
-
 @RestController
 @RequestMapping("/api/cache")
 public class CacheController {
@@ -29,8 +28,11 @@ public class CacheController {
     private final CacheStats stats;
     private final InstanceInfo instanceInfo;
 
-    public CacheController(ItemCacheService itemCacheService, HotKeyService hotKeyService, CacheStats stats,
-                           InstanceInfo instanceInfo) {
+    public CacheController(
+            ItemCacheService itemCacheService,
+            HotKeyService hotKeyService,
+            CacheStats stats,
+            InstanceInfo instanceInfo) {
         this.itemCacheService = itemCacheService;
         this.hotKeyService = hotKeyService;
         this.stats = stats;
@@ -46,13 +48,14 @@ public class CacheController {
     }
 
     @GetMapping("/item/{id}")
-    public CacheItemResponse item(@PathVariable long id,
-                                  @RequestParam(defaultValue = "true") boolean useCache) {
+    public CacheItemResponse item(
+            @PathVariable long id, @RequestParam(defaultValue = "true") boolean useCache) {
         return itemCacheService.getItem(id, useCache);
     }
 
     @PutMapping("/item/{id}")
-    public CacheItemUpdateResponse updateItem(@PathVariable long id, @RequestBody CacheItemUpdateRequest request) {
+    public CacheItemUpdateResponse updateItem(
+            @PathVariable long id, @RequestBody CacheItemUpdateRequest request) {
         return itemCacheService.updateItem(id, request);
     }
 

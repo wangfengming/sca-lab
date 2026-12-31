@@ -4,7 +4,7 @@ export class ApiError extends Error {
 
   constructor(message: string, status: number, code = -1) {
     super(message);
-    this.name = 'ApiError';
+    this.name = "ApiError";
     this.status = status;
     this.code = code;
   }
@@ -18,13 +18,7 @@ interface Envelope<T> {
 }
 
 function isEnvelope(value: unknown): value is Envelope<unknown> {
-  return (
-    !!value &&
-    typeof value === 'object' &&
-    'code' in value &&
-    'msg' in value &&
-    'data' in value
-  );
+  return !!value && typeof value === "object" && "code" in value && "msg" in value && "data" in value;
 }
 
 /** 成功的响应解包 data；非 0 业务码按错误处理，保留 HTTP 状态码与业务码。 */
@@ -33,7 +27,7 @@ function unwrapEnvelope<T>(raw: unknown, status: number): T {
     return raw as T;
   }
   if (raw.code !== 0) {
-    throw new ApiError(raw.msg || '业务处理失败（code=' + raw.code + '）', status, raw.code);
+    throw new ApiError(raw.msg || "业务处理失败（code=" + raw.code + "）", status, raw.code);
   }
   return raw.data as T;
 }
@@ -43,13 +37,13 @@ async function request<T>(method: string, url: string, body?: unknown, signal?: 
   try {
     res = await fetch(url, {
       method,
-      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      cache: 'no-store',
+      cache: "no-store",
       signal,
     });
   } catch (e) {
-    throw new ApiError('无法连接后端（确认 docker compose 与后端脚本已启动）: ' + (e as Error).message, 0);
+    throw new ApiError("无法连接后端（确认 docker compose 与后端脚本已启动）: " + (e as Error).message, 0);
   }
   const text = await res.text();
   let data: unknown = null;
@@ -66,28 +60,28 @@ async function request<T>(method: string, url: string, body?: unknown, signal?: 
     if (isEnvelope(data)) {
       message = data.msg;
       code = data.code;
-    } else if (data && typeof data === 'object' && 'message' in data) {
+    } else if (data && typeof data === "object" && "message" in data) {
       message = String((data as { message: unknown }).message);
-    } else if (typeof data === 'string' && data) {
+    } else if (typeof data === "string" && data) {
       message = data;
     }
-    throw new ApiError(message || '请求失败 ' + res.status, res.status, code);
+    throw new ApiError(message || "请求失败 " + res.status, res.status, code);
   }
   return unwrapEnvelope<T>(data, res.status);
 }
 
 export const api = {
   get<T>(url: string, signal?: AbortSignal): Promise<T> {
-    return request<T>('GET', url, undefined, signal);
+    return request<T>("GET", url, undefined, signal);
   },
   post<T>(url: string, body: unknown = {}): Promise<T> {
-    return request<T>('POST', url, body);
+    return request<T>("POST", url, body);
   },
   put<T>(url: string, body: unknown = {}): Promise<T> {
-    return request<T>('PUT', url, body);
+    return request<T>("PUT", url, body);
   },
   del<T>(url: string): Promise<T> {
-    return request<T>('DELETE', url);
+    return request<T>("DELETE", url);
   },
 };
 
@@ -109,10 +103,10 @@ let rawSeq = 0;
 export async function rawGet(url: string): Promise<RawResult> {
   const start = performance.now();
   rawSeq += 1;
-  const sep = url.includes('?') ? '&' : '?';
-  const uniqueUrl = url + sep + '_ts=' + Date.now() + '_' + rawSeq;
+  const sep = url.includes("?") ? "&" : "?";
+  const uniqueUrl = url + sep + "_ts=" + Date.now() + "_" + rawSeq;
   try {
-    const res = await fetch(uniqueUrl, { cache: 'no-store' });
+    const res = await fetch(uniqueUrl, { cache: "no-store" });
     const text = await res.text();
     let data: unknown = text;
     try {

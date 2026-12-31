@@ -1,12 +1,12 @@
-import { useState } from 'react';
-import { api, rawGet, type RawResult } from '../../api/http';
-import { toast } from '../../stores/toast';
-import { formatMs } from '../../utils/format';
-import { Button } from '../common/Button';
-import { Card } from '../common/Card';
-import { Tag } from '../common/Tag';
-import ui from '../common/ui.module.css';
-import styles from './labs.module.css';
+import { useState } from "react";
+import { api, rawGet, type RawResult } from "../../api/http";
+import { toast } from "../../stores/toast";
+import { formatMs } from "../../utils/format";
+import { Button } from "../common/Button";
+import { Card } from "../common/Card";
+import { Tag } from "../common/Tag";
+import ui from "../common/ui.module.css";
+import styles from "./labs.module.css";
 
 export interface DegradeRuleView {
   resource: string;
@@ -38,7 +38,12 @@ async function probeSlow(slowMs: number): Promise<SlowResult[]> {
   let round = 0;
   const toRow = (r: RawResult): SlowResult => {
     round += 1;
-    const data = r.data as { instancePort?: number; calledByPort?: number; blocked?: boolean; exception?: string } | null;
+    const data = r.data as {
+      instancePort?: number;
+      calledByPort?: number;
+      blocked?: boolean;
+      exception?: string;
+    } | null;
     return {
       round,
       status: r.status,
@@ -48,7 +53,7 @@ async function probeSlow(slowMs: number): Promise<SlowResult[]> {
       exception: data?.exception ?? null,
     };
   };
-  const url = '/api/sentinel/slow?slowMs=' + slowMs;
+  const url = "/api/sentinel/slow?slowMs=" + slowMs;
   const burst = await Promise.all(Array.from({ length: 8 }, () => rawGet(url)));
   await new Promise((resolve) => setTimeout(resolve, 400));
   const sequential: RawResult[] = [];
@@ -59,21 +64,21 @@ async function probeSlow(slowMs: number): Promise<SlowResult[]> {
 }
 
 export function SentinelDegradeCard({ loaded, degradeRules, onRefresh }: SentinelDegradeCardProps) {
-  const [rtMs, setRtMs] = useState('200');
-  const [windowSec, setWindowSec] = useState('5');
-  const [minReq, setMinReq] = useState('3');
+  const [rtMs, setRtMs] = useState("200");
+  const [windowSec, setWindowSec] = useState("5");
+  const [minReq, setMinReq] = useState("3");
   const [slowResults, setSlowResults] = useState<SlowResult[]>([]);
   const [busy, setBusy] = useState(false);
 
   const applyDegrade = async () => {
     try {
-      await api.post('/api/sentinel/rules/degrade', {
+      await api.post("/api/sentinel/rules/degrade", {
         rtMs: Number(rtMs),
         timeWindowSeconds: Number(windowSec),
         minRequestAmount: Number(minReq),
       });
       await onRefresh();
-      toast.success('熔断规则已写入 Nacos，所有实例同步生效');
+      toast.success("熔断规则已写入 Nacos，所有实例同步生效");
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -81,9 +86,9 @@ export function SentinelDegradeCard({ loaded, degradeRules, onRefresh }: Sentine
 
   const clearDegrade = async () => {
     try {
-      await api.del('/api/sentinel/rules/degrade');
+      await api.del("/api/sentinel/rules/degrade");
       await onRefresh();
-      toast.info('已清除熔断规则');
+      toast.info("已清除熔断规则");
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -107,8 +112,8 @@ export function SentinelDegradeCard({ loaded, degradeRules, onRefresh }: Sentine
       subtitle="资源 lab-sentinel-slow（GET /api/sentinel/slow?slowMs=300 经 Feign 调 provider）"
       actions={
         loaded ? (
-          <Tag tone={degradeRules.length > 0 ? 'warn' : 'neutral'}>
-            {degradeRules.length > 0 ? '熔断规则生效中' : '未设置熔断'}
+          <Tag tone={degradeRules.length > 0 ? "warn" : "neutral"}>
+            {degradeRules.length > 0 ? "熔断规则生效中" : "未设置熔断"}
           </Tag>
         ) : null
       }
@@ -118,19 +123,37 @@ export function SentinelDegradeCard({ loaded, degradeRules, onRefresh }: Sentine
           <label className={ui.label} htmlFor="rtms">
             最大 RT (ms)
           </label>
-          <input id="rtms" className={ui.input} value={rtMs} onChange={(e) => setRtMs(e.target.value)} inputMode="numeric" />
+          <input
+            id="rtms"
+            className={ui.input}
+            value={rtMs}
+            onChange={(e) => setRtMs(e.target.value)}
+            inputMode="numeric"
+          />
         </div>
         <div className={ui.field}>
           <label className={ui.label} htmlFor="win">
             熔断时长 (s)
           </label>
-          <input id="win" className={ui.input} value={windowSec} onChange={(e) => setWindowSec(e.target.value)} inputMode="numeric" />
+          <input
+            id="win"
+            className={ui.input}
+            value={windowSec}
+            onChange={(e) => setWindowSec(e.target.value)}
+            inputMode="numeric"
+          />
         </div>
         <div className={ui.field}>
           <label className={ui.label} htmlFor="minreq">
             最小请求数
           </label>
-          <input id="minreq" className={ui.input} value={minReq} onChange={(e) => setMinReq(e.target.value)} inputMode="numeric" />
+          <input
+            id="minreq"
+            className={ui.input}
+            value={minReq}
+            onChange={(e) => setMinReq(e.target.value)}
+            inputMode="numeric"
+          />
         </div>
       </div>
 
@@ -154,11 +177,9 @@ export function SentinelDegradeCard({ loaded, degradeRules, onRefresh }: Sentine
       <div style={{ height: 14 }} />
       <div className={ui.row}>
         <Button variant="primary" onClick={() => void runSlow()} disabled={busy}>
-          {busy ? '执行中…' : '并发 8 次 + 顺序 4 次验证熔断'}
+          {busy ? "执行中…" : "并发 8 次 + 顺序 4 次验证熔断"}
         </Button>
-        <span className={ui.small + ' ' + ui.muted}>
-          先并发 8 次触发熔断，再顺序 4 次观察 429 / DegradeException
-        </span>
+        <span className={ui.small + " " + ui.muted}>先并发 8 次触发熔断，再顺序 4 次观察 429 / DegradeException</span>
       </div>
 
       {slowResults.length > 0 && (
@@ -168,16 +189,14 @@ export function SentinelDegradeCard({ loaded, degradeRules, onRefresh }: Sentine
             {slowResults.map((r) => (
               <div
                 key={r.round}
-                className={
-                  styles.resultRow + ' ' + (r.blocked ? styles.resultRowDanger : styles.resultRowAccent)
-                }
+                className={styles.resultRow + " " + (r.blocked ? styles.resultRowDanger : styles.resultRowAccent)}
               >
-                <span>{r.round <= 8 ? '并发 #' + r.round : '顺序 #' + (r.round - 8)}</span>
+                <span>{r.round <= 8 ? "并发 #" + r.round : "顺序 #" + (r.round - 8)}</span>
                 <span>
-                  <Tag tone={r.blocked ? 'danger' : 'ok'}>{r.status}</Tag>{' '}
-                  <span className={ui.small + ' ' + ui.muted}>
-                    {formatMs(r.elapsedMs)} · {r.blocked ? (r.exception ?? 'Blocked') : 'provider done'}
-                    {r.port ? ' · port ' + r.port : ''}
+                  <Tag tone={r.blocked ? "danger" : "ok"}>{r.status}</Tag>{" "}
+                  <span className={ui.small + " " + ui.muted}>
+                    {formatMs(r.elapsedMs)} · {r.blocked ? (r.exception ?? "Blocked") : "provider done"}
+                    {r.port ? " · port " + r.port : ""}
                   </span>
                 </span>
               </div>

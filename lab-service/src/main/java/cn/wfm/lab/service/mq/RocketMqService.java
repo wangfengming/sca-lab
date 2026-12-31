@@ -1,27 +1,21 @@
 package cn.wfm.lab.service.mq;
 
-import java.util.List;
-import java.util.UUID;
-
-import org.springframework.cloud.stream.function.StreamBridge;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.stereotype.Service;
-
-import com.fasterxml.jackson.databind.ObjectMapper;
-
-import cn.wfm.lab.service.config.InstanceInfo;
 import cn.wfm.lab.service.common.OperationResult;
+import cn.wfm.lab.service.config.InstanceInfo;
 import cn.wfm.lab.service.mq.MqDtos.MqMessage;
 import cn.wfm.lab.service.mq.MqDtos.MqReceivedLog;
 import cn.wfm.lab.service.mq.MqDtos.MqSendRequest;
 import cn.wfm.lab.service.mq.MqDtos.MqSendResponse;
 import cn.wfm.lab.service.mq.MqDtos.MqSentLog;
 import cn.wfm.lab.service.mq.MqDtos.MqStateResponse;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.cloud.stream.function.StreamBridge;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
 
-/**
- * 通过 StreamBridge 往 RocketMQ 主题 lab-mq-topic 发消息；
- * 展示“生产者等确认 / 消费者 ACK / 消费异常重投 / 幂等”的语义。
- */
+/** 通过 StreamBridge 往 RocketMQ 主题 lab-mq-topic 发消息； 展示“生产者等确认 / 消费者 ACK / 消费异常重投 / 幂等”的语义。 */
 @Service
 public class RocketMqService {
 
@@ -34,8 +28,11 @@ public class RocketMqService {
     private final ObjectMapper objectMapper;
     private final InstanceInfo instanceInfo;
 
-    public RocketMqService(StreamBridge streamBridge, StringRedisTemplate redis, ObjectMapper objectMapper,
-                           InstanceInfo instanceInfo) {
+    public RocketMqService(
+            StreamBridge streamBridge,
+            StringRedisTemplate redis,
+            ObjectMapper objectMapper,
+            InstanceInfo instanceInfo) {
         this.streamBridge = streamBridge;
         this.redis = redis;
         this.objectMapper = objectMapper;
@@ -49,13 +46,14 @@ public class RocketMqService {
         }
         boolean failOnce = request.failOnce();
         String id = "mq-" + UUID.randomUUID().toString().substring(0, 8);
-        MqMessage msg = MqMessage.builder()
-                .id(id)
-                .content(content)
-                .failOnce(failOnce)
-                .sentAt(System.currentTimeMillis())
-                .fromPort(instanceInfo.port())
-                .build();
+        MqMessage msg =
+                MqMessage.builder()
+                        .id(id)
+                        .content(content)
+                        .failOnce(failOnce)
+                        .sentAt(System.currentTimeMillis())
+                        .fromPort(instanceInfo.port())
+                        .build();
 
         long start = System.currentTimeMillis();
         boolean sent;
@@ -69,14 +67,15 @@ public class RocketMqService {
             throw new IllegalStateException("StreamBridge.send 返回 false（消息未发送成功）");
         }
 
-        MqSentLog log = MqSentLog.builder()
-                .id(id)
-                .content(content)
-                .failOnce(failOnce)
-                .sentAt(msg.sentAt())
-                .fromPort(msg.fromPort())
-                .elapsedMs(elapsedMs)
-                .build();
+        MqSentLog log =
+                MqSentLog.builder()
+                        .id(id)
+                        .content(content)
+                        .failOnce(failOnce)
+                        .sentAt(msg.sentAt())
+                        .fromPort(msg.fromPort())
+                        .elapsedMs(elapsedMs)
+                        .build();
         try {
             redis.opsForList().leftPush(SENT_LIST, objectMapper.writeValueAsString(log));
             redis.opsForList().trim(SENT_LIST, 0, 29);

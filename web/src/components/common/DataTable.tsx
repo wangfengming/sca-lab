@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import ui from './ui.module.css';
+import type { ReactNode } from "react";
+import ui from "./ui.module.css";
 
 export interface Column<T> {
   key: string;
@@ -15,7 +15,7 @@ interface DataTableProps<T> {
   rowKey?: (row: T, index: number) => string | number;
 }
 
-export function DataTable<T>({ columns, rows, empty = '暂无数据', rowKey }: DataTableProps<T>) {
+export function DataTable<T>({ columns, rows, empty = "暂无数据", rowKey }: DataTableProps<T>) {
   if (!rows || rows.length === 0) {
     return <div className={ui.empty}>{empty}</div>;
   }

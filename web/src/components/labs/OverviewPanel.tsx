@@ -1,11 +1,11 @@
-import { useState } from 'react';
-import { api } from '../../api/http';
-import { usePolling } from '../../utils/usePolling';
-import { Card } from '../common/Card';
-import { Tag } from '../common/Tag';
-import { Icon, type IconName } from '../icons/Icon';
-import ui from '../common/ui.module.css';
-import styles from './labs.module.css';
+import { useState } from "react";
+import { api } from "../../api/http";
+import { usePolling } from "../../utils/usePolling";
+import { Card } from "../common/Card";
+import { Tag } from "../common/Tag";
+import { Icon, type IconName } from "../icons/Icon";
+import ui from "../common/ui.module.css";
+import styles from "./labs.module.css";
 
 interface HealthResp {
   status: string;
@@ -24,8 +24,8 @@ interface InstanceView {
 interface DiscoveryResp {
   instancePort: number;
   services: string[];
-  'lab-service': InstanceView[];
-  'lab-provider': InstanceView[];
+  "lab-service": InstanceView[];
+  "lab-provider": InstanceView[];
 }
 
 interface QuickLab {
@@ -35,31 +35,31 @@ interface QuickLab {
 }
 
 const QUICK_LABS: QuickLab[] = [
-  { key: 'config', title: '配置中心 Nacos', desc: '发配置 → @RefreshScope 热更新 → 两个实例都变' },
-  { key: 'discovery', title: '服务发现与 Feign', desc: 'Nacos 实例列表 + OpenFeign 轮询 + 降级兜底' },
-  { key: 'sentinel', title: 'Sentinel 限流熔断', desc: 'QPS 流控与慢调用熔断规则经 Nacos 下发' },
-  { key: 'cache', title: '多级缓存与热点 Key', desc: 'L1/L2、缓存穿透/击穿/雪崩、Pub/Sub 失效广播' },
-  { key: 'lock', title: '分布式锁', desc: '无锁丢更新 vs Redis 锁；Lua 比较 token 解锁' },
-  { key: 'delay', title: '延迟队列', desc: 'ZSet 到期搬运、BRPOPLPUSH、可见性超时、死信' },
-  { key: 'outbox', title: 'Outbox 本地消息表', desc: '业务与欠条同事务、兜底重发、消费幂等' },
-  { key: 'mq', title: 'RocketMQ', desc: 'Spring Cloud Stream RocketMQ binder 收发与重试' },
-  { key: 'index', title: 'MySQL 索引实验', desc: '100 万行数据 EXPLAIN：最左前缀、覆盖索引、深分页' },
+  { key: "config", title: "配置中心 Nacos", desc: "发配置 → @RefreshScope 热更新 → 两个实例都变" },
+  { key: "discovery", title: "服务发现与 Feign", desc: "Nacos 实例列表 + OpenFeign 轮询 + 降级兜底" },
+  { key: "sentinel", title: "Sentinel 限流熔断", desc: "QPS 流控与慢调用熔断规则经 Nacos 下发" },
+  { key: "cache", title: "多级缓存与热点 Key", desc: "L1/L2、缓存穿透/击穿/雪崩、Pub/Sub 失效广播" },
+  { key: "lock", title: "分布式锁", desc: "无锁丢更新 vs Redis 锁；Lua 比较 token 解锁" },
+  { key: "delay", title: "延迟队列", desc: "ZSet 到期搬运、BRPOPLPUSH、可见性超时、死信" },
+  { key: "outbox", title: "Outbox 本地消息表", desc: "业务与欠条同事务、兜底重发、消费幂等" },
+  { key: "mq", title: "RocketMQ", desc: "Spring Cloud Stream RocketMQ binder 收发与重试" },
+  { key: "index", title: "MySQL 索引实验", desc: "100 万行数据 EXPLAIN：最左前缀、覆盖索引、深分页" },
 ];
 
 export function OverviewPanel({ onNavigate }: { onNavigate: (key: string) => void }) {
   const [health, setHealth] = useState<HealthResp | null>(null);
   const [discovery, setDiscovery] = useState<DiscoveryResp | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState("");
 
   usePolling(async () => {
     try {
       const [h, d] = await Promise.all([
-        api.get<HealthResp>('/api/health'),
-        api.get<DiscoveryResp>('/api/discovery/instances'),
+        api.get<HealthResp>("/api/health"),
+        api.get<DiscoveryResp>("/api/discovery/instances"),
       ]);
       setHealth(h);
       setDiscovery(d);
-      setError('');
+      setError("");
     } catch (e) {
       setError((e as Error).message);
     }
@@ -85,7 +85,10 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (key: string) => voi
         </div>
       </Card>
 
-      <Card title="运行拓扑" subtitle="前端 15173 → 网关 18000 → lab-service（18001 / 18004）→ lab-provider（18002 / 18003）">
+      <Card
+        title="运行拓扑"
+        subtitle="前端 15173 → 网关 18000 → lab-service（18001 / 18004）→ lab-provider（18002 / 18003）"
+      >
         <div className={styles.flow}>
           <div className={styles.flowNode}>
             <div className={styles.flowNodeTitle}>浏览器 / React</div>
@@ -96,7 +99,7 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (key: string) => voi
             </div>
           </div>
           <div className={styles.flowArrow}>→</div>
-          <div className={styles.flowNode + ' ' + styles.flowNodeAccent}>
+          <div className={styles.flowNode + " " + styles.flowNodeAccent}>
             <div className={styles.flowNodeTitle}>lab-gateway :18000</div>
             <div className={styles.flowNodeDesc}>
               Spring Cloud Gateway
@@ -118,8 +121,7 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (key: string) => voi
             <div className={styles.flowNodeTitle}>lab-provider × 2</div>
             <div className={styles.flowNodeDesc}>
               18002 / 18003
-              <br />
-              被 Feign 轮询调用的下游
+              <br />被 Feign 轮询调用的下游
             </div>
           </div>
         </div>
@@ -139,7 +141,9 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (key: string) => voi
             <div className={styles.infraName}>
               MySQL <Tag tone="accent">13306</Tag>
             </div>
-            <div className={styles.infraDesc}>库 lab，用户 lab/lab123；商品、锁计数、订单、outbox、100 万行索引实验表</div>
+            <div className={styles.infraDesc}>
+              库 lab，用户 lab/lab123；商品、锁计数、订单、outbox、100 万行索引实验表
+            </div>
           </div>
           <div className={styles.infraItem}>
             <div className={styles.infraName}>
@@ -173,16 +177,16 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (key: string) => voi
           <div className={ui.grid2}>
             <div className={ui.stat}>
               <div className={ui.statLabel}>当前响应实例</div>
-              <div className={ui.statValue}>{health ? health.instancePort : '-'}</div>
-              <div className={ui.statHint}>instanceId {health ? health.instanceId : '-'}</div>
+              <div className={ui.statValue}>{health ? health.instancePort : "-"}</div>
+              <div className={ui.statHint}>instanceId {health ? health.instanceId : "-"}</div>
             </div>
             <div className={ui.stat}>
               <div className={ui.statLabel}>依赖检查</div>
               <div className={ui.row} style={{ marginTop: 6 }}>
                 {health &&
                   Object.entries(health.components).map(([name, comp]) => (
-                    <Tag key={name} tone={comp.ok ? 'ok' : 'danger'} dot>
-                      {name} {comp.ok ? 'OK' : '异常'}
+                    <Tag key={name} tone={comp.ok ? "ok" : "danger"} dot>
+                      {name} {comp.ok ? "OK" : "异常"}
                     </Tag>
                   ))}
                 {!health && <Tag>等待健康检查</Tag>}
@@ -198,7 +202,7 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (key: string) => voi
                 lab-service 实例（Nacos 注册）
               </div>
               <div className={styles.resultList}>
-                {(discovery?.['lab-service'] ?? []).map((inst) => (
+                {(discovery?.["lab-service"] ?? []).map((inst) => (
                   <div key={inst.instanceId + inst.port} className={styles.resultRow}>
                     <span>
                       <span className={ui.mono}>{inst.uri}</span>
@@ -216,7 +220,7 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (key: string) => voi
                 lab-provider 实例（Nacos 注册）
               </div>
               <div className={styles.resultList}>
-                {(discovery?.['lab-provider'] ?? []).map((inst) => (
+                {(discovery?.["lab-provider"] ?? []).map((inst) => (
                   <div key={inst.instanceId + inst.port} className={styles.resultRow}>
                     <span>
                       <span className={ui.mono}>{inst.uri}</span>

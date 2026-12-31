@@ -6,10 +6,9 @@ import org.springframework.stereotype.Component;
 
 /**
  * Nacos 配置中心动态配置。
- * <p>
- * {@code @RefreshScope} 的 Bean 是一个代理：Nacos 配置变化后，Spring Cloud 发布 RefreshEvent，
- * 代理会在下一次访问时销毁旧实例、按新 Environment 重新创建。
- * 所以这里不需要重启，也无需手写 @Value 的刷新逻辑。
+ *
+ * <p>{@code @RefreshScope} 的 Bean 是一个代理：Nacos 配置变化后，Spring Cloud 发布 RefreshEvent，
+ * 代理会在下一次访问时销毁旧实例、按新 Environment 重新创建。 所以这里不需要重启，也无需手写 @Value 的刷新逻辑。
  */
 @Component
 @RefreshScope

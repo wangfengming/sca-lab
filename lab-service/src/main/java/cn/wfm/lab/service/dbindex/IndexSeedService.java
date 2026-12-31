@@ -10,9 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-
 import javax.sql.DataSource;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -26,7 +24,8 @@ public class IndexSeedService implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(IndexSeedService.class);
     public static final int TOTAL_ROWS = 1_000_000;
-    private static final String INSERT_SQL = """
+    private static final String INSERT_SQL =
+            """
             INSERT INTO lab_orders(user_id, status, created_at, amount, remark) VALUES (?, ?, ?, ?, ?)
             """;
 
@@ -41,15 +40,18 @@ public class IndexSeedService implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        Thread thread = new Thread(() -> {
-            try {
-                seed();
-                ready.complete(null);
-            } catch (Throwable e) {
-                log.error("索引实验数据初始化失败", e);
-                ready.completeExceptionally(e);
-            }
-        }, "index-seed");
+        Thread thread =
+                new Thread(
+                        () -> {
+                            try {
+                                seed();
+                                ready.complete(null);
+                            } catch (Throwable e) {
+                                log.error("索引实验数据初始化失败", e);
+                                ready.completeExceptionally(e);
+                            }
+                        },
+                        "index-seed");
         thread.setDaemon(true);
         thread.start();
     }
@@ -66,23 +68,30 @@ public class IndexSeedService implements ApplicationRunner {
         // GET_LOCK 是连接级别的锁：必须用同一个连接持有并在最后释放
         try (Connection lockConn = dataSource.getConnection()) {
             boolean locked = false;
-            try (PreparedStatement lock = lockConn.prepareStatement("SELECT GET_LOCK('sca_lab_seed_orders', 150)");
-                 ResultSet rs = lock.executeQuery()) {
+            try (PreparedStatement lock =
+                            lockConn.prepareStatement(
+                                    "SELECT GET_LOCK('sca_lab_seed_orders', 150)");
+                    ResultSet rs = lock.executeQuery()) {
                 locked = rs.next() && rs.getInt(1) == 1;
             }
             if (!locked) {
                 throw new IllegalStateException("等待 MySQL 灌数锁超时（另一个实例可能正在初始化 lab_orders）");
             }
             try {
-                Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM lab_orders", Long.class);
+                Long count =
+                        jdbcTemplate.queryForObject("SELECT COUNT(*) FROM lab_orders", Long.class);
                 if (count == null || count < TOTAL_ROWS) {
                     long start = System.currentTimeMillis();
                     jdbcTemplate.update("DELETE FROM lab_orders");
                     insertRows();
-                    log.info("已灌入 {} 条 lab_orders 实验数据，耗时 {} ms", TOTAL_ROWS, System.currentTimeMillis() - start);
+                    log.info(
+                            "已灌入 {} 条 lab_orders 实验数据，耗时 {} ms",
+                            TOTAL_ROWS,
+                            System.currentTimeMillis() - start);
                 }
             } finally {
-                try (PreparedStatement release = lockConn.prepareStatement("SELECT RELEASE_LOCK('sca_lab_seed_orders')")) {
+                try (PreparedStatement release =
+                        lockConn.prepareStatement("SELECT RELEASE_LOCK('sca_lab_seed_orders')")) {
                     release.executeQuery();
                 }
             }

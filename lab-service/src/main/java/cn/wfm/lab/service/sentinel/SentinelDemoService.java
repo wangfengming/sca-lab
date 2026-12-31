@@ -1,16 +1,14 @@
 package cn.wfm.lab.service.sentinel;
 
-import org.springframework.stereotype.Service;
-
-import com.alibaba.csp.sentinel.annotation.SentinelResource;
-import com.alibaba.csp.sentinel.slots.block.BlockException;
-
-import cn.wfm.lab.service.config.InstanceInfo;
 import cn.wfm.lab.service.config.ApiResponse;
-import cn.wfm.lab.service.discovery.ProviderClient;
+import cn.wfm.lab.service.config.InstanceInfo;
 import cn.wfm.lab.service.discovery.DiscoveryDtos.ProviderWork;
+import cn.wfm.lab.service.discovery.ProviderClient;
 import cn.wfm.lab.service.sentinel.SentinelDtos.HelloResponse;
 import cn.wfm.lab.service.sentinel.SentinelDtos.SlowResponse;
+import com.alibaba.csp.sentinel.annotation.SentinelResource;
+import com.alibaba.csp.sentinel.slots.block.BlockException;
+import org.springframework.stereotype.Service;
 
 /** 被 Sentinel 保护的资源方法；blockHandler / fallback 必须与被保护方法签名一致（末尾多一个异常参数）。 */
 @Service
@@ -41,11 +39,15 @@ public class SentinelDemoService {
         return blockedHello(ex);
     }
 
-    @SentinelResource(value = SentinelRuleService.RES_SLOW, blockHandler = "slowBlocked", fallback = "slowFallback")
+    @SentinelResource(
+            value = SentinelRuleService.RES_SLOW,
+            blockHandler = "slowBlocked",
+            fallback = "slowFallback")
     public SlowResponse slow(long slowMs) {
         ApiResponse<ProviderWork> resp = providerClient.work(slowMs, false);
         if (resp == null || resp.code() != ApiResponse.CODE_OK || resp.data() == null) {
-            throw new IllegalStateException("provider 调用失败: " + (resp == null ? "空响应" : resp.msg()));
+            throw new IllegalStateException(
+                    "provider 调用失败: " + (resp == null ? "空响应" : resp.msg()));
         }
         ProviderWork data = resp.data();
         return SlowResponse.builder()
