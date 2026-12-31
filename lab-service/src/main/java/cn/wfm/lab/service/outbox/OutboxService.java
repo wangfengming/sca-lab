@@ -1,8 +1,6 @@
 package cn.wfm.lab.service.outbox;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,12 +9,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.data.redis.connection.stream.Consumer;
-import org.springframework.data.redis.connection.stream.MapRecord;
-import org.springframework.data.redis.connection.stream.ReadOffset;
-import org.springframework.data.redis.connection.stream.StreamOffset;
-import org.springframework.data.redis.connection.stream.StreamReadOptions;
-import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -26,16 +18,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import cn.wfm.lab.service.config.InstanceInfo;
-import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
 
 /**
- * 本地消息表（Transactional Outbox）+ 幂等消费：
+ * 本地消息表（Transactional Outbox）+ 幂等消费，消息通过 RocketMQ 投递：
  * <pre>
  * ① 同一个本地事务里：写业务表 lab_order + 写欠条 lab_outbox(PENDING)
- * ② 事务提交后立即发送 MQ（Redis Stream 模拟）；发送成功把欠条标 SENT
+ * ② 事务提交后立即发送 MQ（rocketmq 主题 lab-outbox-topic）；发送成功把欠条标 SENT
  * ③ 定时任务扫描 PENDING 的欠条兜底重发（至少一次）
- * ④ 消费端：本地事务插入 consume_log（唯一键幂等）+ 业务表；成功后才 ACK
+ * ④ 消费端（OutboxMqConfig.labOutboxIn）：本地事务插入 consume_log（唯一键幂等）+ 业务表，
  *    重复投递会被唯一键挡住，不会重复处理。
  * </pre>
  */
@@ -44,8 +34,8 @@ public class OutboxService {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxService.class);
 
-    public static final String STREAM = "lab:outbox:stream";
-    public static final String GROUP = "lab-outbox-group";
+    public static final String OUTBOX_OUT_BINDING = "labOutboxOut-0";
+    public static final String TOPIC = "lab-outbox-topic";
     private static final String DUP_COUNT = "lab:outbox:dup-count";
 
     private final JdbcTemplate jdbcTemplate;
@@ -53,44 +43,18 @@ public class OutboxService {
     private final ObjectMapper objectMapper;
     private final InstanceInfo instanceInfo;
     private final TransactionTemplate transactionTemplate;
+    private final StreamSender streamSender;
     private final String consumerName = "outbox-" + UUID.randomUUID().toString().substring(0, 6);
-    private volatile boolean running = true;
-    private Thread consumerThread;
 
     public OutboxService(JdbcTemplate jdbcTemplate, StringRedisTemplate redis, ObjectMapper objectMapper,
-                         InstanceInfo instanceInfo, TransactionTemplate transactionTemplate) {
+                         InstanceInfo instanceInfo, TransactionTemplate transactionTemplate,
+                         StreamSender streamSender) {
         this.jdbcTemplate = jdbcTemplate;
         this.redis = redis;
         this.objectMapper = objectMapper;
         this.instanceInfo = instanceInfo;
         this.transactionTemplate = transactionTemplate;
-    }
-
-    @PostConstruct
-    public void start() {
-        ensureGroup();
-        consumerThread = new Thread(this::consumeLoop, "outbox-consumer-" + instanceInfo.port());
-        consumerThread.setDaemon(true);
-        consumerThread.start();
-    }
-
-    @PreDestroy
-    public void stop() {
-        running = false;
-        if (consumerThread != null) {
-            consumerThread.interrupt();
-        }
-    }
-
-    private void ensureGroup() {
-        try {
-            redis.execute((RedisCallback<String>) connection -> connection.streamCommands()
-                    .xGroupCreate(STREAM.getBytes(StandardCharsets.UTF_8), GROUP, ReadOffset.from("0"), true));
-        } catch (Exception e) {
-            if (!String.valueOf(e.getMessage()).contains("BUSYGROUP")) {
-                log.debug("创建 outbox 消费组失败（可忽略）: {}", e.getMessage());
-            }
-        }
+        this.streamSender = streamSender;
     }
 
     /** API 幂等：bizId 重复时直接返回已有订单，不重复建单/写欠条。 */
@@ -134,8 +98,8 @@ public class OutboxService {
             payload.put("simulateFail", simulateSendFail);
             jdbcTemplate.update("""
                     INSERT INTO lab_outbox(event_id, topic, payload, status, attempts, created_at)
-                    VALUES (?, 'lab-outbox-topic', ?, 'PENDING', 0, NOW(3))
-                    """, eventId, writeJson(payload));
+                    VALUES (?, ?, ?, 'PENDING', 0, NOW(3))
+                    """, eventId, TOPIC, writeJson(payload));
             Map<String, Object> created = new LinkedHashMap<>();
             created.put("duplicateRequest", false);
             created.put("eventId", eventId);
@@ -155,16 +119,13 @@ public class OutboxService {
         body.put("instancePort", instanceInfo.port());
         body.put("message", Boolean.TRUE.equals(txResult.get("duplicateRequest"))
                 ? "bizId 已存在：幂等返回已有订单（没有新增 outbox）"
-                : "同一本地事务已写入 lab_order + lab_outbox(PENDING)，随后尝试投递 MQ");
+                : "同一本地事务已写入 lab_order + lab_outbox(PENDING)，随后尝试投递 RocketMQ");
         return body;
     }
 
     /** 定时兜底：扫 PENDING 欠条重发。多实例同时扫也无妨：消费端幂等。 */
     @Scheduled(fixedDelay = 1500)
     public void pollPending() {
-        if (!running) {
-            return;
-        }
         try {
             List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                     "SELECT event_id FROM lab_outbox WHERE status = 'PENDING' ORDER BY id LIMIT 20");
@@ -191,8 +152,9 @@ public class OutboxService {
             return false;
         }
         int attempts = ((Number) row.get("attempts")).intValue() + 1;
-        Map<String, Object> payload = readMap(String.valueOf(row.get("payload")));
-        boolean simulateFail = payload != null && Boolean.TRUE.equals(payload.get("simulateFail"));
+        String payload = String.valueOf(row.get("payload"));
+        Map<String, Object> payloadMap = readMap(payload);
+        boolean simulateFail = payloadMap != null && Boolean.TRUE.equals(payloadMap.get("simulateFail"));
         if (simulateFail && attempts == 1) {
             // 模拟第一次发送失败：只累计 attempts，状态保持 PENDING，等下一轮兜底重发
             jdbcTemplate.update("UPDATE lab_outbox SET attempts = ? WHERE event_id = ? AND status = 'PENDING'",
@@ -200,11 +162,7 @@ public class OutboxService {
             return false;
         }
         try {
-            Map<String, String> fields = new LinkedHashMap<>();
-            fields.put("eventId", String.valueOf(row.get("event_id")));
-            fields.put("topic", String.valueOf(row.get("topic")));
-            fields.put("payload", String.valueOf(row.get("payload")));
-            redis.opsForStream().add(STREAM, fields);
+            streamSender.send(OUTBOX_OUT_BINDING, payload);
             jdbcTemplate.update("""
                     UPDATE lab_outbox SET status = 'SENT', sent_at = NOW(3), attempts = ?
                     WHERE event_id = ? AND status = 'PENDING'
@@ -213,49 +171,23 @@ public class OutboxService {
         } catch (Exception e) {
             jdbcTemplate.update("UPDATE lab_outbox SET attempts = ? WHERE event_id = ? AND status = 'PENDING'",
                     attempts, eventId);
-            throw new IllegalStateException("发送到 MQ 失败: " + e.getMessage(), e);
+            throw new IllegalStateException("发送到 RocketMQ 失败: " + e.getMessage(), e);
         }
     }
 
-    private void consumeLoop() {
-        while (running) {
-            try {
-                List<MapRecord<String, Object, Object>> records = redis.opsForStream().read(
-                        Consumer.from(GROUP, consumerName),
-                        StreamReadOptions.empty().count(10).block(Duration.ofSeconds(1)),
-                        StreamOffset.create(STREAM, ReadOffset.lastConsumed()));
-                if (records != null) {
-                    for (MapRecord<String, Object, Object> record : records) {
-                        try {
-                            handleRecord(record);
-                        } catch (Exception e) {
-                            log.debug("outbox 消费失败（不 ACK，留在 pending）: {}", e.getMessage());
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                if (running) {
-                    log.debug("outbox 消费循环异常: {}", e.getMessage());
-                    sleep(300);
-                    ensureGroup();
-                }
-            }
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    private void handleRecord(MapRecord<String, ?, ?> record) {
-        Map<Object, Object> fields = (Map<Object, Object>) record.getValue();
-        String eventId = String.valueOf(fields.get("eventId"));
-        String topic = String.valueOf(fields.get("topic"));
-        String payload = String.valueOf(fields.get("payload"));
-        Map<String, Object> payloadMap = readMap(payload);
-        if (payloadMap == null) {
-            redis.opsForStream().acknowledge(STREAM, GROUP, record.getId());
+    /**
+     * RocketMQ 消费者回调（由 OutboxMqConfig 绑定）：处理事件的业务逻辑。
+     * 本地事务成功后正常返回即 ACK；处理失败抛异常让 broker 重投；重复投递被唯一键挡住并计数。
+     */
+    public void handleEvent(String body) {
+        Map<String, Object> msg = readMap(body);
+        if (msg == null) {
+            log.warn("忽略无法解析的 outbox 事件消息: {}", body);
             return;
         }
-        String bizId = String.valueOf(payloadMap.get("bizId"));
-        BigDecimal amount = new BigDecimal(String.valueOf(payloadMap.get("amount")));
+        String eventId = String.valueOf(msg.get("eventId"));
+        String bizId = String.valueOf(msg.get("bizId"));
+        BigDecimal amount = new BigDecimal(String.valueOf(msg.get("amount")));
         try {
             // 幂等消费：consume_log 唯一键 (event_id, topic) + order_event 唯一键;
             // 插入日志、写业务结果、更新订单状态在同一个本地事务里
@@ -263,7 +195,7 @@ public class OutboxService {
                 jdbcTemplate.update("""
                         INSERT INTO lab_consume_log(event_id, topic, consumer, status, consumed_at)
                         VALUES (?, ?, ?, 'PROCESSED', NOW(3))
-                        """, eventId, topic, consumerName);
+                        """, eventId, TOPIC, consumerName);
                 jdbcTemplate.update("""
                         INSERT INTO lab_order_event(event_id, biz_id, amount, processed_at)
                         VALUES (?, ?, ?, NOW(3))
@@ -271,13 +203,9 @@ public class OutboxService {
                 jdbcTemplate.update("UPDATE lab_order SET status = 'PAID', updated_at = NOW(3) WHERE biz_id = ?", bizId);
             });
         } catch (DuplicateKeyException e) {
-            // 重复投递：唯一键冲突 → 跳过业务，直接 ACK（消息已“确认”）
+            // 重复投递：唯一键冲突 → 跳过业务，正常返回即 ACK
             redis.opsForValue().increment(DUP_COUNT);
-            redis.opsForStream().acknowledge(STREAM, GROUP, record.getId());
-            return;
         }
-        // 本地事务提交成功后才 ACK；提交前崩溃会重投，由上面的唯一键幂等兜底
-        redis.opsForStream().acknowledge(STREAM, GROUP, record.getId());
     }
 
     public Map<String, Object> redeliver(long outboxId) {
@@ -287,16 +215,12 @@ public class OutboxService {
             throw new IllegalArgumentException("outbox 记录不存在: " + outboxId);
         }
         Map<String, Object> row = rows.get(0);
-        Map<String, String> fields = new LinkedHashMap<>();
-        fields.put("eventId", String.valueOf(row.get("event_id")));
-        fields.put("topic", String.valueOf(row.get("topic")));
-        fields.put("payload", String.valueOf(row.get("payload")));
-        redis.opsForStream().add(STREAM, fields);
+        streamSender.send(OUTBOX_OUT_BINDING, String.valueOf(row.get("payload")));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("redelivered", true);
         body.put("eventId", row.get("event_id"));
         body.put("instancePort", instanceInfo.port());
-        body.put("message", "已重复投递同一条事件，观察 order_event / consume_log 是否重复（应被唯一键幂等拦住）");
+        body.put("message", "已重复投递同一条事件到 RocketMQ，观察 order_event / consume_log 是否重复（应被唯一键幂等拦住）");
         return body;
     }
 
@@ -331,8 +255,7 @@ public class OutboxService {
         jdbcTemplate.update("DELETE FROM lab_consume_log");
         jdbcTemplate.update("DELETE FROM lab_outbox");
         jdbcTemplate.update("DELETE FROM lab_order");
-        redis.delete(List.of(STREAM, DUP_COUNT));
-        ensureGroup();
+        redis.delete(DUP_COUNT);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("reset", true);
         body.put("instancePort", instanceInfo.port());
@@ -356,13 +279,4 @@ public class OutboxService {
             throw new IllegalStateException("JSON 序列化失败", e);
         }
     }
-
-    private void sleep(long ms) {
-        try {
-            Thread.sleep(ms);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
 }

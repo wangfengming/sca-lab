@@ -16,7 +16,7 @@ import cn.wfm.lab.service.config.InstanceInfo;
 
 /**
  * 通过 StreamBridge 往 RocketMQ 主题 lab-mq-topic 发消息；
- * 与 Redis Stream 实验对照理解“生产者等确认 / 消费者 ack / 重试 / 幂等”。
+ * 展示“生产者等确认 / 消费者 ACK / 消费异常重投 / 幂等”的语义。
  */
 @Service
 public class RocketMqService {

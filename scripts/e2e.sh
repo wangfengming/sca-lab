@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 端到端冒烟验证：覆盖 Nacos 配置/发现、Feign、Sentinel、缓存、分布式锁、延迟队列、Stream、Outbox、RocketMQ、MySQL 索引实验。
+# 端到端冒烟验证：覆盖 Nacos 配置/发现、Feign、Sentinel、缓存、分布式锁、延迟队列、Outbox、RocketMQ、MySQL 索引实验。
 # 前置：./scripts/infra-up.sh && ./scripts/start-backend.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -81,17 +81,7 @@ check_json "delayed job done" "$(curl -fsS --max-time 5 "$B/api/delay/state")" "
 sleep 5
 check_json "failing job retried then dead-lettered" "$(curl -fsS --max-time 5 "$B/api/delay/state")" "any(j['state']=='DEAD' and j.get('payload')=='e2e-dead' and j.get('retries')==3 for j in d['jobs'])"
 
-echo "== 7. Redis Stream：消费者组 / pending / 重试 / ACK =="
-STREAM_CONTENT="e2e-stream-$(date +%s)"
-curl -fsS --max-time 5 -X POST "$B/api/stream/messages" -H 'Content-Type: application/json' \
-  -d "{\"content\":\"$STREAM_CONTENT\",\"failOnce\":true}" >/dev/null
-sleep 2
-check_json "failed message stays in pending" "$(curl -fsS --max-time 5 "$B/api/stream/state")" "len(d['pending'])>=1"
-curl -fsS --max-time 5 -X POST "$B/api/stream/retry" >/dev/null
-sleep 1
-check_json "pending retried, processed and acked" "$(curl -fsS --max-time 5 "$B/api/stream/state")" "len(d['pending'])==0 and any(x['content']=='$STREAM_CONTENT' for x in d['done'])"
-
-echo "== 8. Outbox 本地消息表 + 幂等消费 =="
+echo "== 7. Outbox 本地消息表 + 幂等消费（经 RocketMQ 投递） =="
 BIZ="e2e-biz-$(date +%s)"
 curl -fsS --max-time 5 -X POST "$B/api/outbox/orders" -H 'Content-Type: application/json' \
   -d "{\"bizId\":\"$BIZ\",\"amount\":66.6,\"simulateSendFail\":true}" >/dev/null
@@ -101,14 +91,14 @@ DUP_BODY=$(printf '{"bizId":"%s","amount":66.6}' "$BIZ")
 DUP_RESP=$(curl -fsS --max-time 5 -X POST "$B/api/outbox/orders" -H 'Content-Type: application/json' -d "$DUP_BODY")
 check_json "duplicate bizId is idempotent at API" "$DUP_RESP" "d['duplicateRequest'] is True"
 
-echo "== 9. RocketMQ：Spring Cloud Stream RocketMQ binder =="
+echo "== 8. RocketMQ：Spring Cloud Stream RocketMQ binder =="
 curl -fsS --max-time 5 -X POST "$B/api/mq/reset" >/dev/null
 MQ_CONTENT="e2e-mq-$(date +%s)"
 check_json "send rocketmq message" "$(curl -fsS --max-time 15 -X POST "$B/api/mq/send" -H 'Content-Type: application/json' -d "{\"content\":\"$MQ_CONTENT\"}")" "d['sent'] is True"
 sleep 3
 check_json "rocketmq consumer receives message" "$(curl -fsS --max-time 5 "$B/api/mq/state")" "any(x['content']=='$MQ_CONTENT' and x['status']=='RECEIVED' for x in d['received'])"
 
-echo "== 10. MySQL 索引实验 =="
+echo "== 9. MySQL 索引实验 =="
 curl -fsS --max-time 30 -X POST "$B/api/db/index/explain" -H 'Content-Type: application/json' -d '{"caseKey":"skip_leftmost"}' >/tmp/sca_e2e_skip.json
 check_json "skip leftmost column -> full scan (type=ALL)" "$(cat /tmp/sca_e2e_skip.json)" "d['explain'][0]['type']=='ALL' and d['explain'][0]['key'] is None"
 check_json "covering index uses Using index" "$(curl -fsS --max-time 30 -X POST "$B/api/db/index/explain" -H 'Content-Type: application/json' -d '{"caseKey":"covering"}')" "'Using index' in d['explain'][0]['Extra'] and d['rowCount']>0"

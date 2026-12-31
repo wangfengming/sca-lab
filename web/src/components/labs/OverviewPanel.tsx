@@ -41,7 +41,6 @@ const QUICK_LABS: QuickLab[] = [
   { key: 'cache', title: '多级缓存与热点 Key', desc: 'L1/L2、缓存穿透/击穿/雪崩、Pub/Sub 失效广播' },
   { key: 'lock', title: '分布式锁', desc: '无锁丢更新 vs Redis 锁；Lua 比较 token 解锁' },
   { key: 'delay', title: '延迟队列', desc: 'ZSet 到期搬运、BRPOPLPUSH、可见性超时、死信' },
-  { key: 'stream', title: 'Redis Stream', desc: '消费者组 + PENDING + XACK + 幂等' },
   { key: 'outbox', title: 'Outbox 本地消息表', desc: '业务与欠条同事务、兜底重发、消费幂等' },
   { key: 'mq', title: 'RocketMQ', desc: 'Spring Cloud Stream RocketMQ binder 收发与重试' },
   { key: 'index', title: 'MySQL 索引实验', desc: '20 万行数据 EXPLAIN：最左前缀、覆盖索引、深分页' },
@@ -146,7 +145,7 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (key: string) => voi
             <div className={styles.infraName}>
               Redis <Tag tone="accent">16379</Tag>
             </div>
-            <div className={styles.infraDesc}>缓存、分布式锁、延迟队列、Stream、Pub/Sub；配置在 docker/redis/redis.conf</div>
+            <div className={styles.infraDesc}>缓存、分布式锁、延迟队列、Pub/Sub；配置在 docker/redis/redis.conf</div>
           </div>
           <div className={styles.infraItem}>
             <div className={styles.infraName}>

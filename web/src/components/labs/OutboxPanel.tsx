@@ -168,10 +168,11 @@ export function OutboxPanel() {
   return (
     <div className={styles.panel}>
       <Callout title="原理（本地消息表 / Transactional Outbox）：">
-        ① 同一个本地事务里写业务表 <code>lab_order</code> + 写欠条 <code>lab_outbox(PENDING)</code>；② 事务提交后立即发送 MQ（这里用 Redis Stream
-        模拟），成功把欠条标 SENT；③ 定时任务扫描 PENDING 兜底重发（至少一次）；④ 消费端在本地事务里插入{' '}
-        <code>lab_consume_log</code>（唯一键 event_id+topic 做幂等）+ <code>lab_order_event</code> + 把订单改成 PAID，事务提交成功后才
-        XACK；重复投递被唯一键挡住，不会重复处理。
+        ① 同一个本地事务里写业务表 <code>lab_order</code> + 写欠条 <code>lab_outbox(PENDING)</code>；② 事务提交后立即通过
+        RocketMQ 发送消息（主题 <code>lab-outbox-topic</code>），成功把欠条标 SENT；③ 定时任务扫描 PENDING
+        兜底重发（至少一次）；④ 消费端在本地事务里插入 <code>lab_consume_log</code>（唯一键 event_id+topic
+        做幂等）+ <code>lab_order_event</code> + 把订单改成 PAID，事务提交成功后正常返回即
+        ACK；重复投递被唯一键挡住，不会重复处理。
       </Callout>
 
       <div className={styles.split}>
@@ -233,7 +234,7 @@ export function OutboxPanel() {
           <div style={{ height: 12 }} />
           <Callout tone="info" title="怎么玩：">
             勾选「模拟第一次发送失败」再创建订单，会看到 outbox 保持 PENDING、attempts=1，约 1.5 秒后定时轮询重发成功变为 SENT、attempts=2，随后订单变
-            PAID。点某条 outbox 的「重复投递」，会再把同一条事件 XADD 一遍，但事件表/消费日志条数不变，只有 duplicateSkipped +1。
+            PAID。点某条 outbox 的「重复投递」，会把同一条事件再发一遍到 RocketMQ，但事件表/消费日志条数不变，只有 duplicateSkipped +1。
           </Callout>
         </Card>
       </div>

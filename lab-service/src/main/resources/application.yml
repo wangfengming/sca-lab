@@ -24,9 +24,10 @@ spring:
       eager: true
       transport:
         port: 8719
+    function:
+      # Spring Cloud Function 需要显式定义，模块里有多个 Consumer bean 时否则无法确定默认函数
+      definition: labMqIn;labOutboxIn
     stream:
-      function:
-        definition: labMqIn
       bindings:
         labMqIn-in-0:
           destination: lab-mq-topic
@@ -37,6 +38,15 @@ spring:
             max-attempts: 1
         labMqOut-0:
           destination: lab-mq-topic
+          content-type: text/plain
+        labOutboxIn-in-0:
+          destination: lab-outbox-topic
+          group: lab-outbox-consumer-group
+          content-type: text/plain
+          consumer:
+            concurrency: 1
+        labOutboxOut-0:
+          destination: lab-outbox-topic
           content-type: text/plain
       rocketmq:
         binder:

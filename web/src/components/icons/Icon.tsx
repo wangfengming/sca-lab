@@ -8,7 +8,6 @@ export type IconName =
   | 'cache'
   | 'lock'
   | 'delay'
-  | 'stream'
   | 'outbox'
   | 'mq'
   | 'index'
@@ -67,12 +66,6 @@ const paths: Record<IconName, ReactNode> = {
     <>
       <circle cx="12" cy="12" r="8.5" />
       <path d="M12 7v5l3.5 2" />
-    </>
-  ),
-  stream: (
-    <>
-      <path d="M3 7h6l3 5h9M3 17h6l3-5" />
-      <circle cx="18" cy="7" r="0.8" fill="currentColor" />
     </>
   ),
   outbox: (

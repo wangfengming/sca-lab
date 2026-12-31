@@ -10,7 +10,6 @@ import { SentinelPanel } from './components/labs/SentinelPanel';
 import { CachePanel } from './components/labs/CachePanel';
 import { LockPanel } from './components/labs/LockPanel';
 import { DelayPanel } from './components/labs/DelayPanel';
-import { StreamPanel } from './components/labs/StreamPanel';
 import { OutboxPanel } from './components/labs/OutboxPanel';
 import { RocketMqPanel } from './components/labs/RocketMqPanel';
 import { IndexPanel } from './components/labs/IndexPanel';
@@ -23,7 +22,6 @@ type LabKey =
   | 'cache'
   | 'lock'
   | 'delay'
-  | 'stream'
   | 'outbox'
   | 'mq'
   | 'index';
@@ -44,7 +42,6 @@ const LABS: LabDef[] = [
   { key: 'cache', label: '多级缓存与热点 Key', icon: 'cache', group: 'Redis 场景', tagline: 'L1/L2 缓存、穿透/击穿/雪崩，以及 Pub/Sub 失效广播' },
   { key: 'lock', label: '分布式锁', icon: 'lock', group: 'Redis 场景', tagline: 'SET NX PX + Lua 比较 token 解锁；并发自增对比实验' },
   { key: 'delay', label: '延迟队列', icon: 'delay', group: 'Redis 场景', tagline: 'ZSet 定时 + Lua 原子搬运 + BRPOPLPUSH 可靠消费 + 死信' },
-  { key: 'stream', label: 'Redis Stream', icon: 'stream', group: '消息与一致性', tagline: '消费者组、XPENDING、XACK 与处理幂等' },
   { key: 'outbox', label: 'Outbox 本地消息表', icon: 'outbox', group: '消息与一致性', tagline: '业务与欠条同事务，兜底重发，消费端唯一键幂等' },
   { key: 'mq', label: 'RocketMQ', icon: 'mq', group: '消息与一致性', tagline: 'Spring Cloud Stream + RocketMQ binder 发送、消费与重试' },
   { key: 'index', label: 'MySQL 索引实验', icon: 'index', group: '数据库', tagline: '20 万行数据上的 EXPLAIN：最左前缀、覆盖索引、前缀索引、深分页' },
@@ -136,7 +133,6 @@ export default function App() {
           {active === 'cache' && <CachePanel />}
           {active === 'lock' && <LockPanel />}
           {active === 'delay' && <DelayPanel />}
-          {active === 'stream' && <StreamPanel />}
           {active === 'outbox' && <OutboxPanel />}
           {active === 'mq' && <RocketMqPanel />}
           {active === 'index' && <IndexPanel />}

@@ -1,6 +1,6 @@
 # SCA Lab · Spring Cloud Alibaba 学习实验台
 
-一个面向学习的 Spring Cloud Alibaba 微服务实验项目：**Spring Cloud Gateway + Nacos 注册/配置 + OpenFeign/LoadBalancer + Sentinel + Spring Cloud Stream RocketMQ**，外加围绕 **Redis 缓存/锁/队列/Stream、MySQL 索引、Outbox 本地消息表** 的可交互实验，并配了一套 React 19 + Vite 的前端界面，所有功能都能在页面上点按钮触发并观察结果。
+一个面向学习的 Spring Cloud Alibaba 微服务实验项目：**Spring Cloud Gateway + Nacos 注册/配置 + OpenFeign/LoadBalancer + Sentinel + Spring Cloud Stream RocketMQ**，外加围绕 **Redis 缓存/锁/延迟队列、MySQL 索引、Outbox 本地消息表** 的可交互实验，并配了一套 React 19 + Vite 的前端界面，所有功能都能在页面上点按钮触发并观察结果。
 
 > 学习用，仅本地运行，不连接生产。
 
@@ -20,13 +20,13 @@ cd ~/Dev/tmp/sca-lab
 # 3) 启动前端开发服务器（15173，/api 代理到网关 18000）
 ./scripts/start-web.sh
 
-# 4) 端到端冒烟（26 项检查，覆盖全部实验）
+# 4) 端到端冒烟（24 项检查，覆盖全部实验）
 ./scripts/e2e.sh
 ```
 
 打开实验台：<http://127.0.0.1:15173> ；Nacos 控制台：<http://127.0.0.1:18080> 。
 
-一键启动：`./scripts/start-all.sh`；停止前后端：`./scripts/stop-backend.sh`（会同时停掉 web 进程）；关闭容器：`./scripts/infra-down.sh`（保留 MySQL 数据卷）。
+一键启动：`./scripts/start-all.sh`；只停后端：`./scripts/stop-backend.sh`；停前后端：`./scripts/stop-all.sh`；关闭容器：`./scripts/infra-down.sh`（保留 MySQL 数据卷）。
 
 ## 架构
 
@@ -98,7 +98,7 @@ sca-lab/
 │   ├── start-backend.sh / stop-backend.sh
 │   ├── start-web.sh
 │   ├── start-all.sh / stop-all.sh
-│   └── e2e.sh                  # 26 项端到端断言
+│   └── e2e.sh                  # 24 项端到端断言
 ├── lab-gateway/                # Spring Cloud Gateway
 ├── lab-provider/               # Nacos 下游服务
 ├── lab-service/                # 所有实验接口
@@ -109,8 +109,7 @@ sca-lab/
 │       ├── cache/              # 多级缓存、击穿对比、Pub/Sub 失效
 │       ├── lock/               # Redis 分布式锁与 Lua 解锁
 │       ├── delay/              # 延迟队列 + 可靠消费 + 死信
-│       ├── stream/             # Redis Stream 消费者组 / PENDING / XACK
-│       ├── outbox/             # 本地消息表 + 幂等消费
+│       ├── outbox/             # 本地消息表 + 幂等消费（RocketMQ 投递）
 │       ├── mq/                 # Spring Cloud Stream RocketMQ
 │       ├── dbindex/            # MySQL 20 万行索引实验
 │       └── startup/            # 幂等初始化商品与计数
@@ -127,8 +126,7 @@ sca-lab/
 | 多级缓存与热点 Key | Caffeine L1 + Redis L2 + Pub/Sub 失效、空值缓存、TTL 抖动 | `/api/cache/**` | 缓存穿透/击穿/雪崩、mutex vs 逻辑过期、失效广播 |
 | 分布式锁 | SET NX PX + Lua 比较 token 解锁 | `/api/lock/demo` | 并发丢更新、分布式锁的正确解锁 |
 | 延迟队列 | ZSet 到期 + Lua 原子搬运 + `BRPOPLPUSH` + 可见性超时 + 死信 | `/api/delay/**` | 延迟队列、可靠队列、重复消费与确认 |
-| Redis Stream | XADD / XREADGROUP / XPENDING / XACK / 幂等标记 | `/api/stream/**` | 消费者组、pending、处理成功再 ACK |
-| Outbox 本地消息表 | 同本地事务写业务+欠条、兜底轮询、唯一键幂等消费 | `/api/outbox/**` | 发送确认/重试/outbox/消费幂等（Kafka/RocketMQ 通用语义） |
+| Outbox 本地消息表 | 同本地事务写业务+欠条、兜底轮询、RocketMQ 投递、唯一键幂等消费 | `/api/outbox/**` | 先写欠条再发、兜底重发、消费幂等（RocketMQ 发送确认/重投） |
 | RocketMQ | Spring Cloud Stream + RocketMQ binder | `/api/mq/**` | 函数式绑定、发送等确认、消费异常触发 broker 重投 |
 | MySQL 索引实验 | EXPLAIN + EXPLAIN ANALYZE | `/api/db/index/**` | 最左前缀、覆盖索引、前缀索引、filesort、深分页 |
 
@@ -171,27 +169,22 @@ sca-lab/
 - 结构：ZSet `lab:delay:pending`（score=到期时间）→ Lua `PROMOTE_SCRIPT` 原子 `ZRANGEBYSCORE + ZREM + LPUSH` 到 List `lab:delay:ready` → worker 用 `rightPopAndLeftPush`（BRPOPLPUSH 语义）弹出并同时放入 `lab:delay:processing`。
 - 成功：LREM processing（确认）；失败：不确认，留在 processing，`lab:delay:inflight` ZSet 记录可见性截止时间；定时器 `REQUEUE_SCRIPT` 把超时的任务从 processing 搬回 pending 重试；重试 3 次仍失败进 `lab:delay:dead` 死信。两个 lab-service 实例竞争同一个队列，靠 Lua/BRPOPLPUSH 的原子性不会重复消费（至少一次 + 幂等）。
 
-### 7. Redis Stream（消费者组 / PENDING / XACK）
-
-- `XADD lab:stream:orders` 生产；两个实例以同一消费组 `lab-stream-group` 用 `XREADGROUP >` 竞争消费；处理成功后 `XACK`。
-- 发送 `failOnce=true` 的消息：第一次消费抛异常不 ACK，消息留在 `XPENDING`（deliveryCount=1）；点「处理 Pending 中消息」重放，第二次成功（Redis 里的 fail 标记已存在）、ACK 并从 pending 清零。已处理消息会写 `lab:stream:processed:{id}` 幂等标记，重复投递只 ACK 不重复处理。前端能看到两个 consumer 名字、XINFO 信息、pending 列表与 done 列表。
-
-### 8. Outbox 本地消息表 + 幂等消费
+### 7. Outbox 本地消息表 + 幂等消费（经 RocketMQ 投递）
 
 流程（对应讨论过的「先写 outbox 再发」严格版）：
 
 1. 同一个本地事务里：`INSERT lab_order(CREATED)` + `INSERT lab_outbox(PENDING, event_id, payload)`；
-2. 事务提交后立即尝试发送到 MQ（这里用 Redis Stream 模拟，topic=`lab-outbox-topic`），成功则更新 outbox 为 SENT、`sent_at=NOW()`；失败/模拟失败只累计 attempts，由 `@Scheduled` 每 1.5 秒扫 PENDING 兜底重发；
-3. 消费端处理：本地事务中插 `lab_consume_log`（唯一键 `(event_id, topic)`）+ `lab_order_event`（唯一键 `event_id`）+ 把订单改为 PAID；事务提交后再 XACK；
+2. 事务提交后立即尝试通过 RocketMQ 发送（`StreamBridge.send("labOutboxOut-0", payload)`，主题 `lab-outbox-topic`），成功则更新 outbox 为 SENT、`sent_at=NOW()`；失败/模拟失败只累计 attempts，由 `@Scheduled` 每 1.5 秒扫 PENDING 兜底重发；
+3. 消费端（`OutboxMqConfig.labOutboxIn`，组 `lab-outbox-consumer-group`，与双实例竞争消费）处理：本地事务中插 `lab_consume_log`（唯一键 `(event_id, topic)`）+ `lab_order_event`（唯一键 `event_id`）+ 把订单改为 PAID；事务提交后正常返回即 ACK，处理失败抛异常交给 RocketMQ 重投；
 4. 重复投递（前端「重复投递」按钮或双实例 poller 各发一次）会被唯一键拦住：`duplicateSkipped` +1，事件与订单状态不重复处理。
 5. 接口本身也幂等：同一 `bizId` 再创建直接返回已有订单，不新增 outbox。
 
-### 9. RocketMQ（Spring Cloud Stream）
+### 8. RocketMQ（Spring Cloud Stream）
 
-- 依赖 `spring-cloud-starter-stream-rocketmq`；`StreamBridge.send("labMqOut-0", json)` 往 `lab-mq-topic` 发送；函数式消费者 `Consumer<String> labMqIn()` 监听同 topic、组 `lab-mq-consumer-group`（配置见 `application.yml`）。
+- 依赖 `spring-cloud-starter-stream-rocketmq`；`StreamBridge.send("labMqOut-0", json)` 往 `lab-mq-topic` 发送；函数式消费者 `Consumer<String> labMqIn()` 监听同 topic、组 `lab-mq-consumer-group`（配置见 `application.yml`）。同一模块里 Outbox 也复用这套 binder：`labOutboxOut-0` / `labOutboxIn-in-0` 走 `lab-outbox-topic`。
 - 发送成功（默认同步等 broker 确认）后返回耗时；消费端写日志到 Redis 列表。发送 `failOnce=true` 的消息：消费方法首次抛异常 → RocketMQ 按延迟级别约 10 秒后重投 → 第二次处理成功（Redis 标记 `lab:mq:fail:{id}` 已存在）。前端每 2 秒轮询，能看到 FAILED_ONCE 后变为 RECEIVED。
 
-### 10. MySQL 索引实验（20 万行）
+### 9. MySQL 索引实验（20 万行）
 
 表 `lab_orders`：`id`、`user_id`、`status`、`created_at`、`amount`、`remark VARCHAR(255)`；索引 `idx_user_status_time(user_id,status,created_at)` 与 `idx_remark_prefix(remark(12))`。服务启动后后台幂等灌 20 万行（多实例用 MySQL `GET_LOCK` 防重复灌数；首次约几秒）。
 
@@ -232,8 +225,7 @@ Redis 主要 key：
 | lab:hot:* | String / lock | 热点 key 实验（naive/mutex/logical） |
 | lab:lock:counter | String | 分布式锁 |
 | lab:delay:* | ZSet/List/Hash | 延迟队列（pending/ready/processing/inflight/payload/status/dead） |
-| lab:stream:* | Stream/List/String | Stream 实验（orders/done/done-count/processed:/fail:） |
-| lab:outbox:stream / lab:outbox:dup-count | Stream/String | Outbox MQ 流与重复投递计数 |
+| lab:outbox:dup-count | String | Outbox 重复投递被幂等拦住的计数 |
 | lab:mq:* | List/String | RocketMQ 发送/消费日志、fail 标记、received-count |
 
 ## 常用接口
@@ -244,7 +236,6 @@ Redis 主要 key：
 - 缓存：`GET /api/cache/items`、`GET /api/cache/item/{id}?useCache=`、`PUT /api/cache/item/{id}`、`DELETE /api/cache/item/{id}`、`GET/POST /api/cache/stats`、`POST /api/cache/hot`
 - 锁：`POST /api/lock/demo`
 - 延迟队列：`POST /api/delay/jobs`、`GET /api/delay/state`、`POST /api/delay/reset`
-- Stream：`POST /api/stream/messages`、`GET /api/stream/state`、`POST /api/stream/retry`、`POST /api/stream/reset`
 - Outbox：`POST /api/outbox/orders`、`GET /api/outbox/state`、`POST /api/outbox/{id}/redeliver`、`POST /api/outbox/reset`
 - RocketMQ：`POST /api/mq/send`、`GET /api/mq/state`、`POST /api/mq/reset`
 - 索引：`GET /api/db/index/cases`、`POST /api/db/index/explain`
@@ -257,7 +248,7 @@ Redis 主要 key：
 - **Nacos 客户端日志**：首次启动可能看到 `save snapshot error` 之类的警告，不影响配置与注册功能（本地快照目录权限/环境问题）。
 - **端口冲突**：如果本机 8080/8081/3306/6379 被占用，本项目全部改到 18000/18001/18004/18002/18003/13306/16379/8848/18080 等端口，无需占用常用端口；`docker compose down` 可清理容器。
 - **Sentinel 规则残留**：规则保存在 Nacos 的 `lab-sentinel-flow.json` / `lab-sentinel-degrade.json`；前端「清除」按钮会发布空规则。若怀疑不同步，可在 Nacos 控制台修改/删除这两个配置，或在页面重新下发。
-- **重置某类实验数据**：页面上的重置/清空按钮；全部重置可 `docker exec lab-redis redis-cli FLUSHDB`，再调用 `POST /api/stream/reset`、`POST /api/outbox/reset`（重建消费组）；MySQL 可 `docker exec lab-mysql mysql -ulab -plab123 -e "DELETE FROM lab_order_event; DELETE FROM lab_consume_log; DELETE FROM lab_outbox; DELETE FROM lab_order;" lab`。
+- **重置某类实验数据**：页面上的重置/清空按钮；全部重置可 `docker exec lab-redis redis-cli FLUSHDB`，再调用 `POST /api/outbox/reset`、`POST /api/mq/reset`、`POST /api/delay/reset`（清空各自实验数据）；MySQL 可 `docker exec lab-mysql mysql -ulab -plab123 -e "DELETE FROM lab_order_event; DELETE FROM lab_consume_log; DELETE FROM lab_outbox; DELETE FROM lab_order;" lab`。
 - **已在运行的服务**：`./scripts/stop-backend.sh` 按 `.data/pids/*.pid` 停止；日志在 `.data/logs/*.log`。
 - **没有包含的 SCA 组件**：Docker/Dubbo、Seata 分布式事务未纳入（避免额外中间件拖慢本地学习）；Nacos 注册/配置、Sentinel、RocketMQ binder 是 Spring Cloud Alibaba 2025.0.0.0 的核心部分，这里都已实际跑通。后续如需扩展 Seata，可在 `lab-service` 外再加订单/库存两个模块 + `apache/seata-server:2.5.0` 容器。
 - **前端规范**：单组件单文件、图标集中在 `components/icons`、CSS Modules + classnames、全局 toast 使用 `createEmitter + useSyncExternalStore`（见 `web/src/stores/toast.ts`），不引入 zustand / TanStack Query。
@@ -269,5 +260,5 @@ Redis 主要 key：
 3. 多级缓存 → 空值缓存（穿透）→ 热点 key 三种策略（击穿）→ TTL 抖动（雪崩）→ 更新 + Pub/Sub 失效广播
 4. 分布式锁 → 对比无锁丢更新 → Lua 解锁脚本（可再看 `RedisLockHelper.renew` 思考 watchdog）
 5. 延迟队列 → ZSet 定时 + Lua 原子搬运 + BRPOPLPUSH + 可见性超时重试 + 死信
-6. Redis Stream（pending / ack / 幂等）→ Outbox 本地消息表 → RocketMQ binder（三者对照理解 MQ 确认与重试模型）
+6. Outbox 本地消息表 → RocketMQ binder（对照理解发送确认/重试、兜底重发与消费幂等）
 7. MySQL 索引实验（页面内置 12 个用例）：最左前缀、覆盖索引、前缀索引长度的 key_len 计算、filesort、深分页与 keyset 分页
