@@ -20,7 +20,7 @@ cd ~/Dev/tmp/sca-lab
 # 3) 启动前端开发服务器（15173，/api 代理到网关 18000）
 ./scripts/start-web.sh
 
-# 4) 端到端冒烟（24 项检查，覆盖全部实验）
+# 4) 端到端冒烟（26 项检查，覆盖全部实验）
 ./scripts/e2e.sh
 ```
 
@@ -98,7 +98,7 @@ sca-lab/
 │   ├── start-backend.sh / stop-backend.sh
 │   ├── start-web.sh
 │   ├── start-all.sh / stop-all.sh
-│   └── e2e.sh                  # 24 项端到端断言
+│   └── e2e.sh                  # 26 项端到端断言
 ├── lab-gateway/                # Spring Cloud Gateway
 ├── lab-provider/               # Nacos 下游服务
 ├── lab-service/                # 所有实验接口

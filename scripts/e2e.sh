@@ -19,6 +19,9 @@ check_json() {
 
 echo "== 0. 健康检查 =="
 check_json "health: status UP, MySQL/Redis OK" "$(curl -fsS --max-time 5 "$B/api/health")" "d['status']=='UP' and d['components']['mysql']['ok'] and d['components']['redis']['ok']"
+UNKNOWN_STATUS=$(curl -sS --max-time 5 -o /tmp/sca_e2e_unknown.json -w '%{http_code}' "$B/api/no-such-path")
+[ "$UNKNOWN_STATUS" = "404" ] && pass "unknown path returns HTTP 404" || fail "unknown path returns HTTP 404" "status=$UNKNOWN_STATUS"
+check_json "unknown path returns NOT_FOUND body" "$(cat /tmp/sca_e2e_unknown.json)" "d['error']=='NOT_FOUND'"
 
 echo "== 1. Nacos 配置中心 + @RefreshScope 热更新 =="
 GREETING="e2e-greeting-$(date +%s)"
