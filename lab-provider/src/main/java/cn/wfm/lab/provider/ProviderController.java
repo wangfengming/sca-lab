@@ -17,6 +17,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class ProviderController {
 
     private static final String INSTANCE_ID = UUID.randomUUID().toString().substring(0, 8);
+    // InetAddress.getLocalHost() 在部分系统（尤其 macOS）会触发反向 DNS，并发请求下会互相阻塞；
+    // 主机名在启动时解析一次即可，不要在请求路径里反复调用。
+    private static final String HOST_NAME = resolveHostName();
 
     @Value("${server.port}")
     private int port;
@@ -26,7 +29,7 @@ public class ProviderController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("instanceId", INSTANCE_ID);
         body.put("port", port);
-        body.put("host", hostName());
+        body.put("host", HOST_NAME);
         body.put("timestamp", Instant.now().toEpochMilli());
         return body;
     }
@@ -50,7 +53,7 @@ public class ProviderController {
         return body;
     }
 
-    private String hostName() {
+    private static String resolveHostName() {
         try {
             return InetAddress.getLocalHost().getHostName();
         } catch (Exception e) {

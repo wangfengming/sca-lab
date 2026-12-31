@@ -3,7 +3,6 @@ package cn.wfm.lab.service.outbox;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -366,7 +365,4 @@ public class OutboxService {
         }
     }
 
-    public List<Map<String, Object>> ordersView() {
-        return new ArrayList<>(jdbcTemplate.queryForList("SELECT * FROM lab_order ORDER BY id DESC LIMIT 20"));
-    }
 }

@@ -3,6 +3,7 @@ package cn.wfm.lab.service.dbindex;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -64,8 +65,13 @@ public class IndexSeedService implements ApplicationRunner {
     private void seed() throws Exception {
         // GET_LOCK 是连接级别的锁：必须用同一个连接持有并在最后释放
         try (Connection lockConn = dataSource.getConnection()) {
-            try (PreparedStatement lock = lockConn.prepareStatement("SELECT GET_LOCK('sca_lab_seed_orders', 90)")) {
-                lock.executeQuery();
+            boolean locked = false;
+            try (PreparedStatement lock = lockConn.prepareStatement("SELECT GET_LOCK('sca_lab_seed_orders', 90)");
+                 ResultSet rs = lock.executeQuery()) {
+                locked = rs.next() && rs.getInt(1) == 1;
+            }
+            if (!locked) {
+                throw new IllegalStateException("等待 MySQL 灌数锁超时（另一个实例可能正在初始化 lab_orders）");
             }
             try {
                 Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM lab_orders", Long.class);

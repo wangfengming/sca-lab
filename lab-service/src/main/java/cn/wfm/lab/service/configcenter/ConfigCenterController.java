@@ -58,7 +58,7 @@ public class ConfigCenterController {
             throw new IllegalArgumentException("cacheTtlSeconds 需在 5 ~ 3600 之间");
         }
         StringBuilder content = new StringBuilder();
-        content.append("lab.dynamic.greeting=").append(greeting.replace("\n", " ")).append('\n');
+        content.append("lab.dynamic.greeting=").append(greeting.replace("\r", " ").replace("\n", " ")).append('\n');
         content.append("lab.dynamic.l1-enabled=").append(l1Enabled).append('\n');
         content.append("lab.dynamic.cache-ttl-seconds=").append(ttl).append('\n');
 

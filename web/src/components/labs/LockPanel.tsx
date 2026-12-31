@@ -137,11 +137,11 @@ export function LockPanel() {
             <Button variant="primary" onClick={() => void run(mode)} disabled={running}>
               {running ? '执行中…' : mode === 'redis' ? '用 Redis 锁跑一次' : '不加锁跑一次'}
             </Button>
-            <Button onClick={() => void run('none')} disabled={running} variant="ghost">
-              直接对比：不加锁
+            <Button onClick={() => void run('none')} disabled={running}>
+              对比：不加锁
             </Button>
-            <Button onClick={() => void run('redis')} disabled={running} variant="ghost">
-              直接对比：Redis 锁
+            <Button onClick={() => void run('redis')} disabled={running}>
+              对比：Redis 锁
             </Button>
           </div>
 

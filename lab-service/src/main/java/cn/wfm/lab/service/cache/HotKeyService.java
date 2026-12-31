@@ -291,12 +291,6 @@ public class HotKeyService {
         return list.isEmpty() ? null : list.get(0);
     }
 
-    private Map<String, Object> result(String source) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("source", source);
-        return map;
-    }
-
     private void sleep(long ms) {
         if (ms <= 0) {
             return;

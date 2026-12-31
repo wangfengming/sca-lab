@@ -19,6 +19,14 @@
   border-color: var(--accent);
   color: var(--accent);
 }
+/* 按压反馈：同色系加深 + 1px 下沉，过渡压短让按下“立刻”有响应 */
+.button:active:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: translateY(1px);
+  transition-duration: 0.03s;
+}
 .button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -33,6 +41,11 @@
   border-color: var(--accent-hover);
   color: #fff;
 }
+.primary:active:not(:disabled) {
+  background: var(--accent-active);
+  border-color: var(--accent-active);
+  color: #fff;
+}
 .danger {
   color: var(--danger);
   border-color: #d9b4ad;
@@ -42,9 +55,25 @@
   border-color: var(--danger);
   color: var(--danger);
 }
+.danger:active:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+/* 文字按钮：无边框、无底色，悬停/按压只在同色系浅底上变化，不再借用通用 .button:hover 的强调边框 */
 .ghost {
   border-color: transparent;
   background: transparent;
+}
+.ghost:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: transparent;
+  color: var(--accent);
+}
+.ghost:active:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
 }
 .sm {
   height: 28px;

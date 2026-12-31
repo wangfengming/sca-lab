@@ -35,7 +35,8 @@ pre {
 }
 
 ::selection {
-  background: var(--accent-soft);
+  background: var(--selection-bg);
+  color: var(--selection-ink);
 }
 
 ::-webkit-scrollbar {

@@ -15,6 +15,7 @@ async function request<T>(method: string, url: string, body?: unknown, signal?: 
       method,
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      cache: 'no-store',
       signal,
     });
   } catch (e) {
@@ -63,11 +64,20 @@ export interface RawResult {
   elapsedMs: number;
 }
 
-/** 不走异常分支的原始请求，用于并发轰炸观察 200 / 429 等状态码。 */
+let rawSeq = 0;
+
+/**
+ * 不走异常分支的原始请求，用于并发轰炸观察 200 / 429 等状态码。
+ * 同一个 URL 并发 fetch 时，浏览器的 HTTP 缓存锁会把它们排队串行（实测 8 个请求变成 8×300ms 顺序执行），
+ * 所以这里每个请求追加唯一查询参数并禁用缓存，保证真正并发。
+ */
 export async function rawGet(url: string): Promise<RawResult> {
   const start = performance.now();
+  rawSeq += 1;
+  const sep = url.includes('?') ? '&' : '?';
+  const uniqueUrl = url + sep + '_ts=' + Date.now() + '_' + rawSeq;
   try {
-    const res = await fetch(url);
+    const res = await fetch(uniqueUrl, { cache: 'no-store' });
     const text = await res.text();
     let data: unknown = text;
     try {

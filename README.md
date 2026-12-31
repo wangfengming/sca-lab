@@ -149,6 +149,7 @@ sca-lab/
 - 资源 `lab-sentinel-hello`（`@SentinelResource` 在 `SentinelDemoService` 上）：下发 QPS 阈值后并发请求，超过阈值的走 `helloBlocked` 返回 429（BlockException）。
 - 资源 `lab-sentinel-slow`：通过 Feign 调用 provider 的 `/work?ms=300`。配置「慢调用比例（平均 RT）」规则：Rt 超阈值且慢调用比例 ≥ 50%（代码里设为 0.5）、请求数达到最小请求数后断路器打开，后续请求在时间窗内被 `DegradeException` 拦截。
 - 规则**不是只存在单实例内存里**：`SentinelRuleService` 把限流/熔断规则分别写入 Nacos 的 `lab-sentinel-flow.json` / `lab-sentinel-degrade.json`，每个 lab-service 实例用 `ConfigService.getConfigAndSignListener` 监听并 `loadRules`，所以两个实例同时生效（对应生产中的 `sentinel-datasource-nacos` 思路，这里手写监听避免依赖额外 starter）。
+- 前端慢调用实验是「先并发 8 次，再顺序 4 次」：只顺序调用时，网关把请求轮询到两个实例，每个实例每秒只有 2 次请求，达不到默认 `minRequestAmount=3`，断路器不会打开。并发请求用 `rawGet` 给每个 URL 追加唯一查询参数并 `cache: 'no-store'`——同一个 URL 并发 `fetch` 会被浏览器的 HTTP 缓存锁排成串行（实测 8 个请求变成 8×300ms），压不出熔断。
 
 ### 4. 多级缓存与热点 Key
 

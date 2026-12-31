@@ -2,7 +2,6 @@ package cn.wfm.lab.service.cache;
 
 import java.math.BigDecimal;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -231,14 +230,5 @@ public class ItemCacheService {
         } catch (Exception e) {
             throw new IllegalStateException("JSON 序列化失败", e);
         }
-    }
-
-    /** 暴露给 HotKeyService 复用。 */
-    public Map<String, Object> itemView(long id, Item item, String source, long start) {
-        return view(id, item, source, start, dynamicConfig.isL1Enabled());
-    }
-
-    public List<Item> allItemsCopy() {
-        return new ArrayList<>(listItems());
     }
 }

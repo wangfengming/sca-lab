@@ -54,6 +54,10 @@ public class LockDemoService {
             throw new IllegalArgumentException("leaseMs 至少应为 workMs 的 2 倍，否则锁会在业务执行期间过期（可自行体会）");
         }
         long expected = (long) threads * incrementsPerThread;
+        if ("redis".equals(mode) && expected * workMs > 30_000) {
+            throw new IllegalArgumentException("Redis 锁模式是串行执行，预计总耗时约 " + (expected * workMs)
+                    + "ms，超过 30s 上限；请减小线程数 / 每线程次数 / workMs");
+        }
 
         jdbcTemplate.update("INSERT IGNORE INTO lab_counter(name, value) VALUES (?, 0)", COUNTER_NAME);
         jdbcTemplate.update("UPDATE lab_counter SET value = 0 WHERE name = ?", COUNTER_NAME);

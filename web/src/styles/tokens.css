@@ -9,7 +9,12 @@
   --line-strong: #c3d0cd;
   --accent: #0e5b5c;
   --accent-hover: #0b4a4b;
+  --accent-active: #0a3f40;
   --accent-soft: #e3efee;
+  /* 文本选区独立于表面色：accent-soft 同时用于信息 Callout / 选中导航等表面，
+     选区若复用它会在同色背景上完全看不出来，所以单列选区语义。 */
+  --selection-bg: #a6cdc9;
+  --selection-ink: var(--ink);
   --danger: #a33a2b;
   --danger-soft: #f7e7e4;
   --warn: #96651c;
