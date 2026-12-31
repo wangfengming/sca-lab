@@ -34,7 +34,7 @@ start_one service-18001 "$ROOT/lab-service/target/lab-service-0.1.0-SNAPSHOT.jar
 start_one service-18004 "$ROOT/lab-service/target/lab-service-0.1.0-SNAPSHOT.jar" --server.port=18004
 start_one gateway "$ROOT/lab-gateway/target/lab-gateway-0.1.0-SNAPSHOT.jar"
 
-echo "等待网关与后端就绪（索引实验首次灌数可能需要几秒）..."
+echo "等待网关与后端就绪（首次启动需灌 100 万行索引实验数据，约 15~20 秒）..."
 for i in $(seq 1 60); do
   if curl -fsS --max-time 2 http://127.0.0.1:18000/api/health >/dev/null 2>&1 \
      && curl -fsS --max-time 2 http://127.0.0.1:18000/provider/api/provider/info >/dev/null 2>&1; then

@@ -44,7 +44,7 @@ const LABS: LabDef[] = [
   { key: 'delay', label: '延迟队列', icon: 'delay', group: 'Redis 场景', tagline: 'ZSet 定时 + Lua 原子搬运 + BRPOPLPUSH 可靠消费 + 死信' },
   { key: 'outbox', label: 'Outbox 本地消息表', icon: 'outbox', group: '消息与一致性', tagline: '业务与欠条同事务，兜底重发，消费端唯一键幂等' },
   { key: 'mq', label: 'RocketMQ', icon: 'mq', group: '消息与一致性', tagline: 'Spring Cloud Stream + RocketMQ binder 发送、消费与重试' },
-  { key: 'index', label: 'MySQL 索引实验', icon: 'index', group: '数据库', tagline: '20 万行数据上的 EXPLAIN：最左前缀、覆盖索引、前缀索引、深分页' },
+  { key: 'index', label: 'MySQL 索引实验', icon: 'index', group: '数据库', tagline: '100 万行数据上的 EXPLAIN：最左前缀、覆盖索引、前缀索引、深分页' },
 ];
 
 const GROUPS = ['开始', '微服务基础', '流量治理', 'Redis 场景', '消息与一致性', '数据库'];

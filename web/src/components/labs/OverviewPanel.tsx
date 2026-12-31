@@ -43,7 +43,7 @@ const QUICK_LABS: QuickLab[] = [
   { key: 'delay', title: '延迟队列', desc: 'ZSet 到期搬运、BRPOPLPUSH、可见性超时、死信' },
   { key: 'outbox', title: 'Outbox 本地消息表', desc: '业务与欠条同事务、兜底重发、消费幂等' },
   { key: 'mq', title: 'RocketMQ', desc: 'Spring Cloud Stream RocketMQ binder 收发与重试' },
-  { key: 'index', title: 'MySQL 索引实验', desc: '20 万行数据 EXPLAIN：最左前缀、覆盖索引、深分页' },
+  { key: 'index', title: 'MySQL 索引实验', desc: '100 万行数据 EXPLAIN：最左前缀、覆盖索引、深分页' },
 ];
 
 export function OverviewPanel({ onNavigate }: { onNavigate: (key: string) => void }) {
@@ -139,7 +139,7 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (key: string) => voi
             <div className={styles.infraName}>
               MySQL <Tag tone="accent">13306</Tag>
             </div>
-            <div className={styles.infraDesc}>库 lab，用户 lab/lab123；商品、锁计数、订单、outbox、20 万行索引实验表</div>
+            <div className={styles.infraDesc}>库 lab，用户 lab/lab123；商品、锁计数、订单、outbox、100 万行索引实验表</div>
           </div>
           <div className={styles.infraItem}>
             <div className={styles.infraName}>

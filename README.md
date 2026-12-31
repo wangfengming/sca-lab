@@ -111,7 +111,7 @@ sca-lab/
 │       ├── delay/              # 延迟队列 + 可靠消费 + 死信
 │       ├── outbox/             # 本地消息表 + 幂等消费（RocketMQ 投递）
 │       ├── mq/                 # Spring Cloud Stream RocketMQ
-│       ├── dbindex/            # MySQL 20 万行索引实验
+│       ├── dbindex/            # MySQL 100 万行索引实验
 │       └── startup/            # 幂等初始化商品与计数
 └── web/                        # React 19 + Vite + TS + CSS Modules
 ```
@@ -184,26 +184,26 @@ sca-lab/
 - 依赖 `spring-cloud-starter-stream-rocketmq`；`StreamBridge.send("labMqOut-0", json)` 往 `lab-mq-topic` 发送；函数式消费者 `Consumer<String> labMqIn()` 监听同 topic、组 `lab-mq-consumer-group`（配置见 `application.yml`）。同一模块里 Outbox 也复用这套 binder：`labOutboxOut-0` / `labOutboxIn-in-0` 走 `lab-outbox-topic`。
 - 发送成功（默认同步等 broker 确认）后返回耗时；消费端写日志到 Redis 列表。发送 `failOnce=true` 的消息：消费方法首次抛异常 → RocketMQ 按延迟级别约 10 秒后重投 → 第二次处理成功（Redis 标记 `lab:mq:fail:{id}` 已存在）。前端每 2 秒轮询，能看到 FAILED_ONCE 后变为 RECEIVED。
 
-### 9. MySQL 索引实验（20 万行）
+### 9. MySQL 索引实验（100 万行）
 
-表 `lab_orders`：`id`、`user_id`、`status`、`created_at`、`amount`、`remark VARCHAR(255)`；索引 `idx_user_status_time(user_id,status,created_at)` 与 `idx_remark_prefix(remark(12))`。服务启动后后台幂等灌 20 万行（多实例用 MySQL `GET_LOCK` 防重复灌数；首次约几秒）。
+表 `lab_orders`：`id`、`user_id`、`status`、`created_at`、`amount`、`remark VARCHAR(255)`；索引 `idx_user_status_time(user_id,status,created_at)` 与 `idx_remark_prefix(remark(12))`。服务启动后后台幂等灌 100 万行（多实例用 MySQL `GET_LOCK` 防重复灌数；首次十几秒，`IndexSeedService.awaitReady()` 等待数据就绪后再执行 EXPLAIN）。
 
 12 个用例（`GET /api/db/index/cases`、`POST /api/db/index/explain`）：
 
 1. 最左前缀（三列全用上）→ `key=idx_user_status_time, key_len=14`
 2. 跳过最左列（只有 status+created_at）→ `type=ALL` 全表扫描
-3. 最左前缀跨过中间列（user_id + created_at）→ 只定位 user_id，created_at 走索引条件下推
+3. 最左前缀跨过中间列（user_id + created_at）→ `key_len=8` 只定位 user_id，created_at 走索引条件下推；ORDER BY created_at 退化为 `Using filesort`
 4. 覆盖索引（只查索引里的列）→ Extra 有 `Using index`，不回表
-5. `SELECT *` → 需要回表
-6. 前缀索引等值查询 → `key=idx_remark_prefix, key_len=50`（VARCHAR(255) utf8mb4 前缀 12 字符：12×4+2=50），回表后 `Using where`
-7. 前缀索引 `LIKE 'goods-0123%'` → range 扫描
+5. `SELECT *` → type/key/key_len 与覆盖索引相同，但 Extra 只有 `Backward index scan`（没有 `Using index`）→ 需要回表，EXPLAIN ANALYZE 耗时明显更高
+6. 前缀索引等值查询 → `key=idx_remark_prefix, key_len=50`（VARCHAR(255) utf8mb4 前缀 12 字符：12×4+2=50），`Using where` 过滤完整 remark
+7. 前缀索引 `LIKE 'goods-0123%'` → range 扫描，`Using where; Using index`
 8. `LIKE '%batch-045%'` → 前导通配符无法用索引，`type=ALL`
-9. `ORDER BY status, created_at` → 联合索引有序，不 filesort
+9. `ORDER BY status, created_at`（与索引同序）→ `Using index`，不 filesort
 10. `ORDER BY amount` → `Using filesort`
-11. 深分页 `LIMIT 150000, 10` → 扫描丢弃 15 万行
-12. keyset 分页 `WHERE id > ? LIMIT 10` → 主键 range 只扫 10 行
+11. 深分页 `LIMIT 900000, 10` → `type=index, key=PRIMARY, rows≈900010`，扫描丢弃 90 万行，耗时百毫秒级
+12. keyset 分页 `WHERE id > 900000 ORDER BY id LIMIT 10` → 主键 range 只扫 10 行，EXPLAIN ANALYZE actual rows=10，亚毫秒
 
-每个用例前端展示：实际 SQL + 绑定参数、EXPLAIN 各列（type/key/key_len/Extra 高亮）、EXPLAIN ANALYZE 文本（MySQL 8 实际执行后的实际耗时/实际行数，可与 rows 估算对比）、实际耗时、返回行数、样本行。
+每个用例前端展示：**预期结果**与原理提示、实际 SQL + 绑定参数、EXPLAIN 各列（type/key/key_len/Extra 高亮）、EXPLAIN ANALYZE 文本（MySQL 8 实际执行后的实际耗时/实际行数，可与 rows 估算对比）、实际耗时、返回行数、样本行。
 
 ## 数据表与 Redis Key 速查
 
@@ -214,7 +214,7 @@ MySQL（`lab-service/src/main/resources/schema.sql`，启动时 `CREATE TABLE IF
 | lab_item | 20 个缓存实验商品（id 1..20） |
 | lab_counter | 分布式锁实验计数器 lock-demo |
 | lab_order / lab_outbox / lab_consume_log / lab_order_event | Outbox + 幂等消费 |
-| lab_orders | 20 万行索引实验表 |
+| lab_orders | 100 万行索引实验表 |
 
 Redis 主要 key：
 

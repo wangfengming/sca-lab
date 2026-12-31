@@ -243,7 +243,7 @@ export function OutboxPanel() {
         <Card title="lab_order_event（消费端成功处理的事件）" subtitle="唯一键 event_id；重复投递不会新增行">
           <DataTable columns={eventColumns} rows={state?.events ?? []} rowKey={(row) => row.id} empty="还没有已处理事件" />
         </Card>
-        <Card title="lab_consume_log（消费幂等日志）" subtitle="插入日志 + 写事件 + 改订单状态在同一个本地事务里，提交后再 XACK">
+        <Card title="lab_consume_log（消费幂等日志）" subtitle="插入日志 + 写事件 + 改订单状态在同一个本地事务里，事务提交成功后正常返回即 ACK（异常则交给 RocketMQ 重投）">
           <DataTable columns={consumeColumns} rows={state?.consumeLogs ?? []} rowKey={(row) => row.id} empty="还没有消费日志" />
         </Card>
       </div>

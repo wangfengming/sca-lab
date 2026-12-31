@@ -16,6 +16,7 @@ interface CaseMeta {
   title: string;
   question: string;
   tip: string;
+  expected: string;
   sqlTemplate: string;
   defaults: Record<string, string | number>;
 }
@@ -33,6 +34,7 @@ interface ExplainResp {
   title: string;
   question: string;
   tip: string;
+  expected: string;
   sql: string;
   args: unknown[];
   explain: ExplainRow[];
@@ -41,16 +43,17 @@ interface ExplainResp {
   rowCount: number;
   sample: Record<string, unknown>[];
   defaults: Record<string, unknown>;
+  totalRows: number;
 }
 
 const DEFAULT_PARAMS: Record<string, string> = {
   userId: '123',
   status: '1',
   from: '2025-01-02 00:00:00',
-  remark: 'goods-0123-batch-045',
+  remark: 'goods-0123-batch-023',
   remarkPrefix: 'goods-0123',
   contains: 'batch-045',
-  offset: '150000',
+  offset: '900000',
 };
 
 const PARAM_FIELDS: { key: keyof typeof DEFAULT_PARAMS; label: string }[] = [
@@ -108,7 +111,7 @@ function renderExtra(value: unknown) {
 
 export function IndexPanel() {
   const [cases, setCases] = useState<CaseMeta[]>([]);
-  const [totalRows, setTotalRows] = useState(200000);
+  const [totalRows, setTotalRows] = useState(1000000);
   const [selected, setSelected] = useState('full_composite');
   const [params, setParams] = useState<Record<string, string>>(DEFAULT_PARAMS);
   const [result, setResult] = useState<ExplainResp | null>(null);
@@ -121,6 +124,7 @@ export function IndexPanel() {
       const resp = await api.post<ExplainResp>('/api/db/index/explain', { caseKey, ...currentParams });
       setResult(resp);
       setError('');
+      setTotalRows(resp.totalRows);
     } catch (e) {
       setError((e as Error).message);
       toast.error((e as Error).message);
@@ -187,7 +191,7 @@ export function IndexPanel() {
 
   return (
     <div className={styles.panel}>
-      <Callout title="表结构（MySQL lab_orders，20 万行）：">
+      <Callout title="表结构（MySQL lab_orders，100 万行）：">
         <code>id BIGINT PK</code> · <code>user_id BIGINT</code> · <code>status TINYINT</code> · <code>created_at DATETIME</code> ·{' '}
         <code>amount DECIMAL</code> · <code>remark VARCHAR(255)</code>。索引：
         <code>idx_user_status_time(user_id, status, created_at)</code> 联合索引 + <code>idx_remark_prefix(remark(12))</code> 前缀索引。选一个用例，点「执行
@@ -220,7 +224,7 @@ export function IndexPanel() {
             重置默认参数
           </Button>
           <span className={ui.small + ' ' + ui.muted}>
-            数据量 {formatNumber(totalRows)} 行 · 首次启动后台灌数可能需要几秒
+            数据量 {formatNumber(totalRows)} 行 · 首次启动后台灌数约 15~20 秒
           </span>
         </div>
       </Card>
@@ -246,6 +250,8 @@ export function IndexPanel() {
         <div className={ui.stack}>
           {result ? (
             <Card title={result.title} subtitle={result.question} actions={<Tag tone="accent">{result.caseKey}</Tag>}>
+              <Callout tone="ok" title="预期结果：">{result.expected}</Callout>
+              <div style={{ height: 10 }} />
               <Callout title="原理提示：">{result.tip}</Callout>
               <div style={{ height: 12 }} />
               <div className={ui.label} style={{ marginBottom: 4 }}>
@@ -255,7 +261,7 @@ export function IndexPanel() {
 
               <div style={{ height: 14 }} />
               <div className={ui.grid4}>
-                <StatCard label="实际耗时" value={formatMs(result.elapsedMs)} />
+                <StatCard label="实际耗时（3 次取最小）" value={formatMs(result.elapsedMs)} />
                 <StatCard label="返回行数" value={result.rowCount} />
                 <StatCard label="优化器估算 rows" value={estimatedRows === null ? '-' : String(estimatedRows)} />
                 <StatCard label="表总行数" value={formatNumber(totalRows)} />

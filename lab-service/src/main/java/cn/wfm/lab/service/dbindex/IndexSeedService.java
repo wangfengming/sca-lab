@@ -20,12 +20,12 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-/** 后台灌 20 万条实验订单（幂等、多实例安全），供 EXPLAIN / 索引实验使用。 */
+/** 后台灌 100 万条实验订单（幂等、多实例安全），供 EXPLAIN / 索引实验使用。 */
 @Service
 public class IndexSeedService implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(IndexSeedService.class);
-    public static final int TOTAL_ROWS = 200_000;
+    public static final int TOTAL_ROWS = 1_000_000;
     private static final String INSERT_SQL = """
             INSERT INTO lab_orders(user_id, status, created_at, amount, remark) VALUES (?, ?, ?, ?, ?)
             """;
@@ -56,7 +56,7 @@ public class IndexSeedService implements ApplicationRunner {
 
     public void awaitReady() {
         try {
-            ready.get(90, TimeUnit.SECONDS);
+            ready.get(180, TimeUnit.SECONDS);
         } catch (Exception e) {
             throw new IllegalStateException("索引实验数据准备失败: " + e.getMessage(), e);
         }
@@ -66,7 +66,7 @@ public class IndexSeedService implements ApplicationRunner {
         // GET_LOCK 是连接级别的锁：必须用同一个连接持有并在最后释放
         try (Connection lockConn = dataSource.getConnection()) {
             boolean locked = false;
-            try (PreparedStatement lock = lockConn.prepareStatement("SELECT GET_LOCK('sca_lab_seed_orders', 90)");
+            try (PreparedStatement lock = lockConn.prepareStatement("SELECT GET_LOCK('sca_lab_seed_orders', 150)");
                  ResultSet rs = lock.executeQuery()) {
                 locked = rs.next() && rs.getInt(1) == 1;
             }
